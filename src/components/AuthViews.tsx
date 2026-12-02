@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Phone,
   Mail,
@@ -42,9 +42,10 @@ export function AuthScreen({
   const { signInWithGoogle, setAuthenticatedSession, language } = useAuth();
   const [screen, setScreen] = useState<'login' | 'register' | 'verify' | 'pending_approval' | 'forgot'>(initialMode);
   const [method, setMethod] = useState<'phone' | 'email'>('phone');
-  const [countryCode, setCountryCode] = useState('+91');
+  const [countryCode, setCountryCode] = useState('+855');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -66,6 +67,91 @@ export function AuthScreen({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Pre-registration real OTP states
+  const [providerStatus, setProviderStatus] = useState<{ emailConfigured: boolean; smsConfigured: boolean }>({
+    emailConfigured: false,
+    smsConfigured: false,
+  });
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [verificationToken, setVerificationToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    setScreen(initialMode);
+    setError(null);
+    setNotice(null);
+  }, [initialMode]);
+
+  useEffect(() => {
+    apiFetch<{ emailConfigured: boolean; smsConfigured: boolean }>('/api/auth/providers-status')
+      .then((res) => setProviderStatus({ emailConfigured: Boolean(res.emailConfigured), smsConfigured: Boolean(res.smsConfigured) }))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const tmr = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(tmr);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    setOtpSent(false);
+    setOtpCode('');
+    setVerificationToken(null);
+  }, [method, countryCode, phone, email]);
+
+  const activeChannelConfigured = method === 'email' ? providerStatus.emailConfigured : providerStatus.smsConfigured;
+
+  const handleSendOtp = async () => {
+    setError(null);
+    setNotice(null);
+    setOtpBusy(true);
+    try {
+      await apiFetch('/api/auth/send-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          method: method === 'email' ? 'email' : 'sms',
+          countryCode,
+          phone: method === 'phone' ? phone : undefined,
+          email: method === 'email' ? email : undefined,
+        }),
+      });
+      setOtpSent(true);
+      setResendCooldown(60);
+      setNotice(method === 'email' ? '6-digit verification code sent to your email.' : '6-digit verification code sent via SMS.');
+    } catch (err: any) {
+      setError(translateError(language, err?.message));
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    setError(null);
+    setNotice(null);
+    setOtpBusy(true);
+    try {
+      const res = await apiFetch<{ verified: boolean; verificationToken: string }>('/api/auth/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          method: method === 'email' ? 'email' : 'sms',
+          countryCode,
+          phone: method === 'phone' ? phone : undefined,
+          email: method === 'email' ? email : undefined,
+          code: otpCode,
+        }),
+      });
+      setVerificationToken(res.verificationToken);
+      setNotice('Contact verified! You can now complete registration.');
+    } catch (err: any) {
+      setError(translateError(language, err?.message));
+    } finally {
+      setOtpBusy(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,17 +203,21 @@ export function AuthScreen({
     try {
       const res = await apiFetch<{
         message: string;
-        identifier: string;
+        identifier?: string;
+        token?: string;
+        user?: UserProfile;
+        wallet?: WalletData;
         requiresVerification?: boolean;
         requiresApproval?: boolean;
         verificationProviderConfigured?: boolean;
       }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
-          method,
+          method: method === 'email' ? 'email' : 'phone',
           countryCode,
           phone: method === 'phone' ? phone : undefined,
           email: method === 'email' ? email : undefined,
+          username: username.trim() || undefined,
           displayName: displayName.trim() || undefined,
           password,
           confirmPassword,
@@ -135,9 +225,15 @@ export function AuthScreen({
           acceptedTerms: true,
           ageConfirmed: true,
           jurisdictionCode,
+          verificationToken: verificationToken || undefined,
         }),
       });
-      setPendingIdentifier(res.identifier);
+      if (res.token && res.user && res.wallet) {
+        setAuthenticatedSession(res.token, res.user, res.wallet);
+        onSuccess();
+        return;
+      }
+      setPendingIdentifier(res.identifier || '');
       if (res.requiresApproval || !res.requiresVerification) {
         setNotice(res.message || 'Registration Successful! Your account is waiting for administrator approval.');
         setScreen('pending_approval');
@@ -349,6 +445,16 @@ export function AuthScreen({
                       required
                       className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
                     />
+                    {activeChannelConfigured && (
+                      <button
+                        type="button"
+                        disabled={otpBusy || resendCooldown > 0 || !phone.trim() || Boolean(verificationToken)}
+                        onClick={handleSendOtp}
+                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                      >
+                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -356,15 +462,47 @@ export function AuthScreen({
                   <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                     {t(language, 'auth_email_label')}
                   </label>
+                  <div className="flex gap-2" dir="ltr">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={t(language, 'auth_email_placeholder')}
+                      required
+                      className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
+                    />
+                    {activeChannelConfigured && (
+                      <button
+                        type="button"
+                        disabled={otpBusy || resendCooldown > 0 || !email.trim() || Boolean(verificationToken)}
+                        onClick={handleSendOtp}
+                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                      >
+                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeChannelConfigured && otpSent && !verificationToken && (
+                <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200 flex items-center gap-2" dir="ltr">
                   <input
-                    type="email"
-                    dir="ltr"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder={t(language, 'auth_email_placeholder')}
-                    required
-                    className="w-full h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
+                    type="text"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="6-digit OTP"
+                    className="flex-1 h-10 px-3 rounded-lg bg-white border border-slate-200 text-sm font-mono-num tracking-widest"
                   />
+                  <button
+                    type="button"
+                    disabled={otpBusy || otpCode.length !== 6}
+                    onClick={handleVerifyOtp}
+                    className="h-10 px-4 rounded-lg wingo-gradient text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Verify Code
+                  </button>
                 </div>
               )}
 
@@ -484,6 +622,16 @@ export function AuthScreen({
                       required
                       className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
                     />
+                    {activeChannelConfigured && (
+                      <button
+                        type="button"
+                        disabled={otpBusy || resendCooldown > 0 || !phone.trim() || Boolean(verificationToken)}
+                        onClick={handleSendOtp}
+                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                      >
+                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -491,17 +639,71 @@ export function AuthScreen({
                   <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                     {t(language, 'auth_email_label')}
                   </label>
-                  <input
-                    type="email"
-                    dir="ltr"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder={t(language, 'auth_email_placeholder')}
-                    required
-                    className="w-full h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
-                  />
+                  <div className="flex gap-2" dir="ltr">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={t(language, 'auth_email_placeholder')}
+                      required
+                      className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
+                    />
+                    {activeChannelConfigured && (
+                      <button
+                        type="button"
+                        disabled={otpBusy || resendCooldown > 0 || !email.trim() || Boolean(verificationToken)}
+                        onClick={handleSendOtp}
+                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                      >
+                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
+
+              {activeChannelConfigured && otpSent && !verificationToken && (
+                <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200 flex items-center gap-2" dir="ltr">
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="6-digit OTP"
+                    className="flex-1 h-10 px-3 rounded-lg bg-white border border-slate-200 text-sm font-mono-num tracking-widest"
+                  />
+                  <button
+                    type="button"
+                    disabled={otpBusy || otpCode.length !== 6}
+                    onClick={handleVerifyOtp}
+                    className="h-10 px-4 rounded-lg wingo-gradient text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Verify Code
+                  </button>
+                </div>
+              )}
+
+              {!activeChannelConfigured && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-relaxed">
+                  {method === 'email'
+                    ? 'Email OTP service is pending activation. New registrations require Manual Administrator Approval.'
+                    : 'SMS OTP service is pending activation. New registrations require Manual Administrator Approval.'}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  Username ({t(language, 'common_optional')})
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="e.g. player777"
+                  className="w-full h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
+                />
+              </div>
 
               <div>
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">

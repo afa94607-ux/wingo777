@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   Gamepad2,
   Wallet,
@@ -11,6 +11,7 @@ import {
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WinGoLogo } from './components/WinGoBrand';
 import { LanguageSelector } from './components/LanguageSelector';
+import { WelcomeView } from './components/WelcomeView';
 import { AuthScreen } from './components/AuthViews';
 import { WinGoGameView } from './components/WinGoGameView';
 import { WalletFinanceViews } from './components/WalletFinanceViews';
@@ -18,29 +19,104 @@ import { AgencyView, GiftCodeView, SupportCenterView } from './components/Commun
 import { PlayerAccountModal } from './components/PlayerAccountModal';
 import { t } from './lib/i18n';
 
-type PlayerPage = 'play' | 'wallet' | 'agency' | 'gifts' | 'support' | 'auth';
+type PlayerPage = 'play' | 'wallet' | 'agency' | 'gifts' | 'support';
+type AppRoute = '/' | '/login' | '/register' | '/game' | '/wallet' | '/agency' | '/gifts' | '/support';
+
+function normalizeRoute(pathname: string): AppRoute {
+  const p = pathname.replace(/\/+$/, '') || '/';
+  if (p === '/login' || p === '/register' || p === '/game' || p === '/wallet' || p === '/agency' || p === '/gifts' || p === '/support') {
+    return p;
+  }
+  return '/';
+}
 
 function WinGoPlayerShell() {
   const { user, loading, language } = useAuth();
+  const [route, setRoute] = useState<AppRoute>(() => normalizeRoute(window.location.pathname));
   const [page, setPage] = useState<PlayerPage>('play');
   const [walletInitialTab, setWalletInitialTab] = useState<'overview' | 'deposit' | 'withdraw' | 'banks'>('overview');
-  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
   const [showAccountModal, setShowAccountModal] = useState(false);
 
-  if (page === 'auth') {
+  const navigate = useCallback((nextRoute: AppRoute) => {
+    const clean = normalizeRoute(nextRoute);
+    if (window.location.pathname !== clean) {
+      window.history.pushState({}, '', clean);
+    }
+    setRoute(clean);
+    if (clean === '/game' || clean === '/') setPage('play');
+    else if (clean === '/wallet') setPage('wallet');
+    else if (clean === '/agency') setPage('agency');
+    else if (clean === '/gifts') setPage('gifts');
+    else if (clean === '/support') setPage('support');
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      const r = normalizeRoute(window.location.pathname);
+      setRoute(r);
+      if (r === '/wallet') setPage('wallet');
+      else if (r === '/agency') setPage('agency');
+      else if (r === '/gifts') setPage('gifts');
+      else if (r === '/support') setPage('support');
+      else if (r === '/game' || r === '/') setPage('play');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Enforce strict route protection for unauthenticated visitors and authenticated redirects
+  useEffect(() => {
+    if (loading) return;
+    if (!user) {
+      if (route !== '/' && route !== '/login' && route !== '/register') {
+        navigate('/login');
+      }
+    } else if (route === '/login' || route === '/register') {
+      navigate('/game');
+    }
+  }, [user, loading, route, navigate]);
+
+  if (loading) {
     return (
-      <AuthScreen
-        initialMode={authInitialMode}
-        onSuccess={() => setPage('play')}
-        onCancel={() => setPage('play')}
-        onOpenSupport={() => setPage('support')}
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] gap-3">
+        <WinGoLogo variant="dark" size="lg" />
+        <div className="text-xs font-semibold text-slate-500">{t(language, 'common_loading')}</div>
+      </div>
+    );
+  }
+
+  // Unauthenticated gate: ONLY Welcome (/), Login (/login), or Register (/register) are accessible
+  if (!user) {
+    if (route === '/login') {
+      return (
+        <AuthScreen
+          initialMode="login"
+          onSuccess={() => navigate('/game')}
+          onCancel={() => navigate('/')}
+          onOpenSupport={() => navigate('/login')}
+        />
+      );
+    }
+    if (route === '/register') {
+      return (
+        <AuthScreen
+          initialMode="register"
+          onSuccess={() => navigate('/game')}
+          onCancel={() => navigate('/')}
+          onOpenSupport={() => navigate('/login')}
+        />
+      );
+    }
+    return (
+      <WelcomeView
+        onLogin={() => navigate('/login')}
+        onRegister={() => navigate('/register')}
       />
     );
   }
 
   const openLogin = (mode: 'login' | 'register' = 'login') => {
-    setAuthInitialMode(mode);
-    setPage('auth');
+    navigate(mode === 'register' ? '/register' : '/login');
   };
 
   const navLinks: { id: PlayerPage; label: string; icon: React.ComponentType<any> }[] = [
@@ -57,7 +133,7 @@ function WinGoPlayerShell() {
         <div className="max-w-7xl mx-auto h-full px-4 flex items-center justify-between gap-8">
           <button
             type="button"
-            onClick={() => setPage('play')}
+            onClick={() => navigate('/game')}
             className="focus-visible:outline-none whitespace-nowrap shrink-0"
           >
             <WinGoLogo variant="light" size="md" />
@@ -70,7 +146,7 @@ function WinGoPlayerShell() {
                 type="button"
                 onClick={() => {
                   if (item.id === 'wallet') setWalletInitialTab('overview');
-                  setPage(item.id);
+                  navigate(item.id === 'play' ? '/game' : `/${item.id}`);
                 }}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   page === item.id
@@ -117,11 +193,11 @@ function WinGoPlayerShell() {
           <WinGoGameView
             onOpenDeposit={() => {
               setWalletInitialTab('deposit');
-              setPage('wallet');
+              navigate('/wallet');
             }}
             onOpenWithdraw={() => {
               setWalletInitialTab('withdraw');
-              setPage('wallet');
+              navigate('/wallet');
             }}
             onRequireLogin={() => openLogin('login')}
           />
@@ -160,7 +236,7 @@ function WinGoPlayerShell() {
                 type="button"
                 onClick={() => {
                   if (item.id === 'wallet') setWalletInitialTab('overview');
-                  setPage(item.id);
+                  navigate(item.id === 'play' ? '/game' : `/${item.id}`);
                 }}
                 className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   active ? 'text-[#F54E2E]' : 'text-slate-400 hover:text-slate-700'

@@ -36,12 +36,32 @@ export interface WalletData {
 
 export type WinGoMode = '30s' | '1m' | '3m' | '5m';
 
-// Auth token is held strictly in JS memory (never localStorage/sessionStorage)
-let inMemoryToken: string | null = null;
+const SESSION_TOKEN_KEY = 'wingo777_session_token';
+
+function readStoredToken(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_TOKEN_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryToken: string | null = readStoredToken();
 let firebaseTokenGetter: (() => Promise<string | null>) | null = null;
 
 export function setSessionToken(token: string | null) {
   inMemoryToken = token;
+  try {
+    if (typeof window !== 'undefined') {
+      if (token) {
+        window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function setFirebaseTokenGetter(getter: (() => Promise<string | null>) | null) {
