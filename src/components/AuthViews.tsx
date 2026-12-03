@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Phone,
   Mail,
   Lock,
   Eye,
@@ -14,16 +13,16 @@ import {
 } from 'lucide-react';
 import { WinGoLogo } from './WinGoBrand';
 import { LanguageSelector } from './LanguageSelector';
-import { PhoneCountrySelect, RegionCountrySelect } from './CountrySelect';
+import { RegionCountrySelect } from './CountrySelect';
 import { apiFetch, type UserProfile, type WalletData } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { t, translateError } from '../lib/i18n';
-import {
-  getCountryOption,
-  RESTRICTED_COUNTRY_CODES,
-  validateAndFormatPhone,
-} from '../lib/countries';
-import type { CountryCode } from 'libphonenumber-js';
+import { RESTRICTED_COUNTRY_CODES } from '../lib/countries';
+
+function isValidGmailAddress(raw: string): boolean {
+  const normalized = raw.trim().toLowerCase();
+  return /^[a-z0-9._%+-]+@gmail\.com$/.test(normalized);
+}
 
 export function AuthScreen({
   initialMode = 'login',
@@ -38,10 +37,6 @@ export function AuthScreen({
 }) {
   const { signInWithGoogle, setAuthenticatedSession, language } = useAuth();
   const [screen, setScreen] = useState<'login' | 'register' | 'verify' | 'pending_approval' | 'forgot'>(initialMode);
-  const [method, setMethod] = useState<'phone' | 'email'>('phone');
-  const [phoneCountry, setPhoneCountry] = useState<CountryCode>('KH');
-  const countryCode = getCountryOption(phoneCountry)?.dialCode || '+855';
-  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -53,7 +48,7 @@ export function AuthScreen({
   const [rememberMe, setRememberMe] = useState(true);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
-  const [jurisdictionCode, setJurisdictionCode] = useState('IN');
+  const [jurisdictionCode, setJurisdictionCode] = useState('KH');
 
   // Verification / Recovery states
   const [pendingIdentifier, setPendingIdentifier] = useState('');
@@ -66,11 +61,8 @@ export function AuthScreen({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Pre-registration real OTP states
-  const [providerStatus, setProviderStatus] = useState<{ emailConfigured: boolean; smsConfigured: boolean }>({
-    emailConfigured: false,
-    smsConfigured: false,
-  });
+  // Pre-registration real Gmail OTP states
+  const [emailConfigured, setEmailConfigured] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [otpBusy, setOtpBusy] = useState(false);
@@ -84,8 +76,8 @@ export function AuthScreen({
   }, [initialMode]);
 
   useEffect(() => {
-    apiFetch<{ emailConfigured: boolean; smsConfigured: boolean }>('/api/auth/providers-status')
-      .then((res) => setProviderStatus({ emailConfigured: Boolean(res.emailConfigured), smsConfigured: Boolean(res.smsConfigured) }))
+    apiFetch<{ emailConfigured: boolean }>('/api/auth/providers-status')
+      .then((res) => setEmailConfigured(Boolean(res.emailConfigured)))
       .catch(() => {});
   }, []);
 
@@ -99,41 +91,28 @@ export function AuthScreen({
     setOtpSent(false);
     setOtpCode('');
     setVerificationToken(null);
-  }, [method, countryCode, phone, email]);
-
-  const activeChannelConfigured = method === 'email' ? providerStatus.emailConfigured : providerStatus.smsConfigured;
+  }, [email]);
 
   const handleSendOtp = async () => {
     setError(null);
     setNotice(null);
-    let formattedDial = countryCode;
-    let formattedNational = phone;
-    let resolvedCountry = phoneCountry;
-    if (method === 'phone') {
-      const check = validateAndFormatPhone(phone, phoneCountry);
-      if (!check.valid || !check.dialCode || !check.nationalNumber) {
-        setError(check.error || 'Please enter a valid phone number.');
-        return;
-      }
-      formattedDial = check.dialCode;
-      formattedNational = check.nationalNumber;
-      resolvedCountry = check.country || phoneCountry;
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!isValidGmailAddress(normalizedEmail)) {
+      setError('Please enter a valid @gmail.com email address.');
+      return;
     }
     setOtpBusy(true);
     try {
       await apiFetch('/api/auth/send-otp', {
         method: 'POST',
         body: JSON.stringify({
-          method: method === 'email' ? 'email' : 'sms',
-          countryCode: formattedDial,
-          phoneCountry: method === 'phone' ? resolvedCountry : undefined,
-          phone: method === 'phone' ? formattedNational : undefined,
-          email: method === 'email' ? email : undefined,
+          method: 'email',
+          email: normalizedEmail,
         }),
       });
       setOtpSent(true);
       setResendCooldown(60);
-      setNotice(method === 'email' ? '6-digit verification code sent to your email.' : '6-digit verification code sent via SMS.');
+      setNotice('6-digit verification code sent to your Gmail.');
     } catch (err: any) {
       setError(translateError(language, err?.message));
     } finally {
@@ -144,22 +123,19 @@ export function AuthScreen({
   const handleVerifyOtp = async () => {
     setError(null);
     setNotice(null);
-    const check = method === 'phone' ? validateAndFormatPhone(phone, phoneCountry) : null;
+    const normalizedEmail = email.trim().toLowerCase();
     setOtpBusy(true);
     try {
       const res = await apiFetch<{ verified: boolean; verificationToken: string }>('/api/auth/verify-otp', {
         method: 'POST',
         body: JSON.stringify({
-          method: method === 'email' ? 'email' : 'sms',
-          countryCode: check?.valid && check.dialCode ? check.dialCode : countryCode,
-          phoneCountry: method === 'phone' ? (check?.country || phoneCountry) : undefined,
-          phone: method === 'phone' ? (check?.valid && check.nationalNumber ? check.nationalNumber : phone) : undefined,
-          email: method === 'email' ? email : undefined,
+          method: 'email',
+          email: normalizedEmail,
           code: otpCode,
         }),
       });
       setVerificationToken(res.verificationToken);
-      setNotice('Contact verified! You can now complete registration.');
+      setNotice('Gmail verified! You can now complete registration.');
     } catch (err: any) {
       setError(translateError(language, err?.message));
     } finally {
@@ -171,7 +147,11 @@ export function AuthScreen({
     e.preventDefault();
     setError(null);
     setNotice(null);
-    const check = method === 'phone' ? validateAndFormatPhone(phone, phoneCountry) : null;
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!isValidGmailAddress(normalizedEmail)) {
+      setError('Please enter your registered @gmail.com address.');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await apiFetch<{ token: string; user: UserProfile; wallet: WalletData }>(
@@ -179,11 +159,8 @@ export function AuthScreen({
         {
           method: 'POST',
           body: JSON.stringify({
-            method,
-            countryCode: check?.valid && check.dialCode ? check.dialCode : countryCode,
-            phoneCountry: method === 'phone' ? (check?.country || phoneCountry) : undefined,
-            phone: method === 'phone' ? (check?.valid && check.nationalNumber ? check.nationalNumber : phone) : undefined,
-            email: method === 'email' ? email : undefined,
+            method: 'email',
+            email: normalizedEmail,
             password,
             rememberMe,
           }),
@@ -219,18 +196,14 @@ export function AuthScreen({
       setError('Registration is not permitted from the selected jurisdiction.');
       return;
     }
-    let formattedDial = countryCode;
-    let formattedNational = phone;
-    let resolvedCountry = phoneCountry;
-    if (method === 'phone') {
-      const check = validateAndFormatPhone(phone, phoneCountry);
-      if (!check.valid || !check.dialCode || !check.nationalNumber) {
-        setError(check.error || 'Please enter a valid phone number.');
-        return;
-      }
-      formattedDial = check.dialCode;
-      formattedNational = check.nationalNumber;
-      resolvedCountry = check.country || phoneCountry;
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!isValidGmailAddress(normalizedEmail)) {
+      setError('Registration requires a valid @gmail.com email address.');
+      return;
+    }
+    if (!verificationToken) {
+      setError('Please send and verify the 6-digit code sent to your Gmail before registering.');
+      return;
     }
     setSubmitting(true);
     try {
@@ -246,11 +219,8 @@ export function AuthScreen({
       }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
-          method: method === 'email' ? 'email' : 'phone',
-          countryCode: formattedDial,
-          phoneCountry: method === 'phone' ? resolvedCountry : undefined,
-          phone: method === 'phone' ? formattedNational : undefined,
-          email: method === 'email' ? email : undefined,
+          method: 'email',
+          email: normalizedEmail,
           username: username.trim() || undefined,
           displayName: displayName.trim() || undefined,
           password,
@@ -259,7 +229,7 @@ export function AuthScreen({
           acceptedTerms: true,
           ageConfirmed: true,
           jurisdictionCode,
-          verificationToken: verificationToken || undefined,
+          verificationToken,
         }),
       });
       if (res.token && res.user && res.wallet) {
@@ -404,37 +374,9 @@ export function AuthScreen({
       <div className="w-full max-w-md px-4 -mt-6 pb-12">
         <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-6">
           {(screen === 'login' || screen === 'register') && (
-            <div className="grid grid-cols-2 border-b border-slate-100 mb-5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMethod('phone');
-                  setError(null);
-                }}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 pb-2.5 text-sm font-semibold border-b-2 transition-colors ${
-                  method === 'phone'
-                    ? 'border-[#F54E2E] text-[#F54E2E]'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                <Phone className="w-4 h-4" />
-                <span>{t(language, 'auth_tab_phone')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMethod('email');
-                  setError(null);
-                }}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 pb-2.5 text-sm font-semibold border-b-2 transition-colors ${
-                  method === 'email'
-                    ? 'border-[#F54E2E] text-[#F54E2E]'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                <Mail className="w-4 h-4" />
-                <span>{t(language, 'auth_tab_email')}</span>
-              </button>
+            <div className="flex items-center justify-center gap-2 pb-3 border-b border-slate-100 mb-5 text-sm font-semibold text-[#F54E2E]">
+              <Mail className="w-4 h-4" />
+              <span>Gmail Account</span>
             </div>
           )}
 
@@ -454,97 +396,21 @@ export function AuthScreen({
 
           {screen === 'login' && (
             <form onSubmit={handleLogin} className="space-y-4">
-              {method === 'phone' ? (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                    {t(language, 'auth_phone_label')}
-                  </label>
-                  <div className="flex gap-2" dir="ltr">
-                    <PhoneCountrySelect
-                      value={phoneCountry}
-                      onChange={setPhoneCountry}
-                      language={language}
-                    />
-                    <input
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder={t(language, 'auth_phone_placeholder')}
-                      required
-                      className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
-                    />
-                    {activeChannelConfigured && (
-                      <button
-                        type="button"
-                        disabled={otpBusy || resendCooldown > 0 || !phone.trim() || Boolean(verificationToken)}
-                        onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
-                      >
-                        {verificationToken
-                          ? 'Verified'
-                          : otpBusy
-                          ? 'Sending...'
-                          : resendCooldown > 0
-                          ? `${resendCooldown}s`
-                          : 'Send Code'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                    {t(language, 'auth_email_label')}
-                  </label>
-                  <div className="flex gap-2" dir="ltr">
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={t(language, 'auth_email_placeholder')}
-                      required
-                      className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
-                    />
-                    {activeChannelConfigured && (
-                      <button
-                        type="button"
-                        disabled={otpBusy || resendCooldown > 0 || !email.trim() || Boolean(verificationToken)}
-                        onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
-                      >
-                        {verificationToken
-                          ? 'Verified'
-                          : otpBusy
-                          ? 'Sending...'
-                          : resendCooldown > 0
-                          ? `${resendCooldown}s`
-                          : 'Send Code'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {activeChannelConfigured && otpSent && !verificationToken && (
-                <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200 flex items-center gap-2" dir="ltr">
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  Gmail Address
+                </label>
+                <div className="flex gap-2" dir="ltr">
                   <input
-                    type="text"
-                    maxLength={6}
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder="6-digit OTP"
-                    className="flex-1 h-10 px-3 rounded-lg bg-white border border-slate-200 text-sm font-mono-num tracking-widest"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@gmail.com"
+                    required
+                    className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
                   />
-                  <button
-                    type="button"
-                    disabled={otpBusy || otpCode.length !== 6}
-                    onClick={handleVerifyOtp}
-                    className="h-10 px-4 rounded-lg wingo-gradient text-white text-xs font-semibold disabled:opacity-50"
-                  >
-                    Verify Code
-                  </button>
                 </div>
-              )}
+              </div>
 
               <div>
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
@@ -637,78 +503,39 @@ export function AuthScreen({
 
           {screen === 'register' && (
             <form onSubmit={handleRegister} className="space-y-4">
-              {method === 'phone' ? (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                    {t(language, 'auth_phone_label')}
-                  </label>
-                  <div className="flex gap-2" dir="ltr">
-                    <PhoneCountrySelect
-                      value={phoneCountry}
-                      onChange={setPhoneCountry}
-                      language={language}
-                    />
-                    <input
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder={t(language, 'auth_phone_placeholder')}
-                      required
-                      className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
-                    />
-                    {activeChannelConfigured && (
-                      <button
-                        type="button"
-                        disabled={otpBusy || resendCooldown > 0 || !phone.trim() || Boolean(verificationToken)}
-                        onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
-                      >
-                        {verificationToken
-                          ? 'Verified'
-                          : otpBusy
-                          ? 'Sending...'
-                          : resendCooldown > 0
-                          ? `${resendCooldown}s`
-                          : 'Send Code'}
-                      </button>
-                    )}
-                  </div>
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  Gmail Address
+                </label>
+                <div className="flex gap-2" dir="ltr">
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@gmail.com"
+                    required
+                    className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
+                  />
+                  {emailConfigured && (
+                    <button
+                      type="button"
+                      disabled={otpBusy || resendCooldown > 0 || !email.trim() || Boolean(verificationToken)}
+                      onClick={handleSendOtp}
+                      className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
+                    >
+                      {verificationToken
+                        ? 'Verified'
+                        : otpBusy
+                        ? 'Sending...'
+                        : resendCooldown > 0
+                        ? `${resendCooldown}s`
+                        : 'Send Code'}
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                    {t(language, 'auth_email_label')}
-                  </label>
-                  <div className="flex gap-2" dir="ltr">
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={t(language, 'auth_email_placeholder')}
-                      required
-                      className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
-                    />
-                    {activeChannelConfigured && (
-                      <button
-                        type="button"
-                        disabled={otpBusy || resendCooldown > 0 || !email.trim() || Boolean(verificationToken)}
-                        onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
-                      >
-                        {verificationToken
-                          ? 'Verified'
-                          : otpBusy
-                          ? 'Sending...'
-                          : resendCooldown > 0
-                          ? `${resendCooldown}s`
-                          : 'Send Code'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
+              </div>
 
-              {activeChannelConfigured && otpSent && !verificationToken && (
+              {emailConfigured && otpSent && !verificationToken && (
                 <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200 flex items-center gap-2" dir="ltr">
                   <input
                     type="text"
@@ -729,11 +556,9 @@ export function AuthScreen({
                 </div>
               )}
 
-              {!activeChannelConfigured && (
+              {!emailConfigured && (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-relaxed">
-                  {method === 'email'
-                    ? 'Email OTP service is pending activation. New registrations require Manual Administrator Approval.'
-                    : 'SMS OTP service is pending activation. New registrations require Manual Administrator Approval.'}
+                  Gmail verification service is currently unavailable. Please try again later or contact support.
                 </div>
               )}
 
@@ -834,7 +659,7 @@ export function AuthScreen({
                   </label>
                   <RegionCountrySelect
                     value={jurisdictionCode}
-                    onChange={setJurisdictionCode}
+                    onChange={(iso) => setJurisdictionCode(iso)}
                     language={language}
                   />
                 </div>
