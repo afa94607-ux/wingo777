@@ -35,8 +35,8 @@ export function AuthScreen({
   onCancel?: () => void;
   onOpenSupport: () => void;
 }) {
-  const { signInWithGoogle, setAuthenticatedSession, language } = useAuth();
-  const [screen, setScreen] = useState<'login' | 'register' | 'verify' | 'pending_approval' | 'forgot'>(initialMode);
+  const { setAuthenticatedSession, language } = useAuth();
+  const [screen, setScreen] = useState<'login' | 'register' | 'verify' | 'pending_approval' | 'registration_success' | 'forgot'>(initialMode);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -215,6 +215,7 @@ export function AuthScreen({
         wallet?: WalletData;
         requiresVerification?: boolean;
         requiresApproval?: boolean;
+        accountActive?: boolean;
         verificationProviderConfigured?: boolean;
       }>('/api/auth/register', {
         method: 'POST',
@@ -232,14 +233,12 @@ export function AuthScreen({
           verificationToken,
         }),
       });
-      if (res.token && res.user && res.wallet) {
-        setAuthenticatedSession(res.token, res.user, res.wallet);
-        onSuccess();
-        return;
-      }
-      setPendingIdentifier(res.identifier || '');
-      if (res.requiresApproval || !res.requiresVerification) {
-        setNotice(res.message || 'Registration Successful! Your account is waiting for administrator approval.');
+      setPendingIdentifier(res.identifier || normalizedEmail);
+      if (res.accountActive && res.user?.status === 'active') {
+        setNotice(null);
+        setScreen('registration_success');
+      } else if (res.requiresApproval || !res.requiresVerification) {
+        setNotice(null);
         setScreen('pending_approval');
       } else {
         setProviderConfigured(res.verificationProviderConfigured !== false);
@@ -305,19 +304,6 @@ export function AuthScreen({
         setRecoveryStep('request');
         setScreen('login');
       }
-    } catch (err: any) {
-      setError(translateError(language, err?.message));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await signInWithGoogle();
-      onSuccess();
     } catch (err: any) {
       setError(translateError(language, err?.message));
     } finally {
@@ -478,25 +464,6 @@ export function AuthScreen({
                 className="w-full h-12 rounded-full border border-[#F54E2E] text-[#F54E2E] font-semibold text-sm hover:bg-orange-50 transition-colors"
               >
                 {t(language, 'auth_register_new')}
-              </button>
-
-              <div className="relative py-2">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-slate-100" />
-                </div>
-                <div className="relative flex justify-center text-xs">
-                  <span className="bg-white px-3 text-slate-400">{t(language, 'auth_or_continue')}</span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                disabled={submitting}
-                className="w-full h-12 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors"
-              >
-                <ShieldCheck className="w-4 h-4 text-[#F54E2E]" />
-                <span>{t(language, 'auth_google_signin')}</span>
               </button>
             </form>
           )}
@@ -712,6 +679,34 @@ export function AuthScreen({
             </form>
           )}
 
+          {screen === 'registration_success' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-sm">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Registration Successful! Your account is ready. You can now log in.</span>
+                </div>
+                {pendingIdentifier && (
+                  <p className="text-xs text-emerald-800">
+                    Registered Gmail: <strong dir="ltr">{pendingIdentifier}</strong>
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setScreen('login');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="w-full h-12 rounded-full wingo-gradient text-white font-semibold text-sm shadow-sm hover:opacity-95 transition-all"
+              >
+                {t(language, 'auth_login')}
+              </button>
+            </div>
+          )}
+
           {screen === 'pending_approval' && (
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-2">
@@ -793,14 +788,14 @@ export function AuthScreen({
             <form onSubmit={handleForgotSubmit} className="space-y-4">
               <div>
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                  {t(language, 'auth_registered_identifier')}
+                  Registered Gmail Address
                 </label>
                 <input
-                  type="text"
+                  type="email"
                   dir="ltr"
                   value={pendingIdentifier}
                   onChange={(e) => setPendingIdentifier(e.target.value)}
-                  placeholder="+919876543210 / name@example.com"
+                  placeholder="name@gmail.com"
                   required
                   disabled={recoveryStep === 'confirm'}
                   className="w-full h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-orange-500"
