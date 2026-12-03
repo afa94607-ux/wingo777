@@ -478,9 +478,15 @@ export function AuthScreen({
                         type="button"
                         disabled={otpBusy || resendCooldown > 0 || !phone.trim() || Boolean(verificationToken)}
                         onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
                       >
-                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                        {verificationToken
+                          ? 'Verified'
+                          : otpBusy
+                          ? 'Sending...'
+                          : resendCooldown > 0
+                          ? `${resendCooldown}s`
+                          : 'Send Code'}
                       </button>
                     )}
                   </div>
@@ -504,9 +510,15 @@ export function AuthScreen({
                         type="button"
                         disabled={otpBusy || resendCooldown > 0 || !email.trim() || Boolean(verificationToken)}
                         onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
                       >
-                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                        {verificationToken
+                          ? 'Verified'
+                          : otpBusy
+                          ? 'Sending...'
+                          : resendCooldown > 0
+                          ? `${resendCooldown}s`
+                          : 'Send Code'}
                       </button>
                     )}
                   </div>
@@ -649,9 +661,15 @@ export function AuthScreen({
                         type="button"
                         disabled={otpBusy || resendCooldown > 0 || !phone.trim() || Boolean(verificationToken)}
                         onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
                       >
-                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                        {verificationToken
+                          ? 'Verified'
+                          : otpBusy
+                          ? 'Sending...'
+                          : resendCooldown > 0
+                          ? `${resendCooldown}s`
+                          : 'Send Code'}
                       </button>
                     )}
                   </div>
@@ -675,9 +693,15 @@ export function AuthScreen({
                         type="button"
                         disabled={otpBusy || resendCooldown > 0 || !email.trim() || Boolean(verificationToken)}
                         onClick={handleSendOtp}
-                        className="h-12 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                        className="h-12 px-3.5 rounded-xl wingo-gradient text-white text-xs font-semibold shrink-0 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity"
                       >
-                        {verificationToken ? 'Verified' : resendCooldown > 0 ? `${resendCooldown}s` : 'Send Code'}
+                        {verificationToken
+                          ? 'Verified'
+                          : otpBusy
+                          ? 'Sending...'
+                          : resendCooldown > 0
+                          ? `${resendCooldown}s`
+                          : 'Send Code'}
                       </button>
                     )}
                   </div>
