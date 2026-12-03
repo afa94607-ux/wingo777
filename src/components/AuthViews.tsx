@@ -42,7 +42,24 @@ export function AuthScreen({
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
+  const [inviteCode, setInviteCode] = useState(() => {
+    try {
+      const fromUrl = new URLSearchParams(window.location.search).get('invite')?.trim();
+      if (fromUrl) {
+        sessionStorage.setItem('wingo_pending_invite_code', fromUrl);
+        return fromUrl.toUpperCase();
+      }
+      return (sessionStorage.getItem('wingo_pending_invite_code') || '').toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+  const [inviteInfo, setInviteInfo] = useState<{
+    valid: boolean;
+    type: 'master1' | 'player' | null;
+    label?: string;
+    reason?: string;
+  } | null>(null);
   const [showPass, setShowPass] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -56,6 +73,34 @@ export function AuthScreen({
   const [providerConfigured, setProviderConfigured] = useState<boolean>(true);
   const [newPassword, setNewPassword] = useState('');
   const [recoveryStep, setRecoveryStep] = useState<'request' | 'confirm'>('request');
+
+  useEffect(() => {
+    const code = inviteCode.trim();
+    if (code.length < 3) {
+      setInviteInfo(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch<{
+          valid: boolean;
+          type: 'master1' | 'player' | null;
+          label?: string;
+          reason?: string;
+        }>(`/api/auth/invite-info?code=${encodeURIComponent(code)}`);
+        if (!cancelled) {
+          setInviteInfo(res);
+        }
+      } catch {
+        if (!cancelled) setInviteInfo(null);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [inviteCode]);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -233,6 +278,11 @@ export function AuthScreen({
           verificationToken,
         }),
       });
+      try {
+        sessionStorage.removeItem('wingo_pending_invite_code');
+      } catch {
+        // ignore storage errors
+      }
       setPendingIdentifier(res.identifier || normalizedEmail);
       if (res.accountActive && res.user?.status === 'active') {
         setNotice(null);
@@ -619,6 +669,16 @@ export function AuthScreen({
                       className="w-full h-12 ps-9 pe-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono-num uppercase text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white"
                     />
                   </div>
+                  {inviteInfo?.valid && inviteInfo.type === 'master1' && (
+                    <p className="mt-1 text-[11px] font-semibold text-emerald-600">
+                      ✓ {inviteInfo.label || 'Official Master 1 Invitation'}
+                    </p>
+                  )}
+                  {inviteInfo && !inviteInfo.valid && inviteInfo.reason && (
+                    <p className="mt-1 text-[11px] font-medium text-amber-600">
+                      {inviteInfo.reason}
+                    </p>
+                  )}
                 </div>
                 <div className="min-w-0">
                   <label className="block text-sm font-semibold text-slate-800 mb-1.5">

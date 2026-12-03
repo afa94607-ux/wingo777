@@ -37,6 +37,27 @@ function WinGoPlayerShell() {
   const [walletInitialTab, setWalletInitialTab] = useState<'overview' | 'deposit' | 'withdraw' | 'banks'>('overview');
   const [showAccountModal, setShowAccountModal] = useState(false);
 
+  // Redirect legacy /master/login path to the dedicated Master 1 domain
+  useEffect(() => {
+    const rawPath = window.location.pathname.replace(/\/+$/, '');
+    if (rawPath === '/master/login' || rawPath === '/master') {
+      window.location.replace('https://masterwingo777.win/login');
+    }
+  }, []);
+
+  // Capture ?invite=<code> into sessionStorage so it persists across Welcome -> Register
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const invite = params.get('invite')?.trim();
+    if (invite) {
+      try {
+        sessionStorage.setItem('wingo_pending_invite_code', invite);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
   const navigate = useCallback((nextRoute: AppRoute) => {
     const clean = normalizeRoute(nextRoute);
     if (window.location.pathname !== clean) {
