@@ -14,19 +14,16 @@ import {
 } from 'lucide-react';
 import { WinGoLogo } from './WinGoBrand';
 import { LanguageSelector } from './LanguageSelector';
+import { PhoneCountrySelect, RegionCountrySelect } from './CountrySelect';
 import { apiFetch, type UserProfile, type WalletData } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { t, translateError } from '../lib/i18n';
-
-const COUNTRY_CODES = [
-  { code: '+91', label: '+91 (IN)' },
-  { code: '+855', label: '+855 (KH)' },
-  { code: '+1', label: '+1 (US)' },
-  { code: '+44', label: '+44 (UK)' },
-  { code: '+65', label: '+65 (SG)' },
-  { code: '+66', label: '+66 (TH)' },
-  { code: '+84', label: '+84 (VN)' },
-];
+import {
+  getCountryOption,
+  RESTRICTED_COUNTRY_CODES,
+  validateAndFormatPhone,
+} from '../lib/countries';
+import type { CountryCode } from 'libphonenumber-js';
 
 export function AuthScreen({
   initialMode = 'login',
@@ -42,7 +39,8 @@ export function AuthScreen({
   const { signInWithGoogle, setAuthenticatedSession, language } = useAuth();
   const [screen, setScreen] = useState<'login' | 'register' | 'verify' | 'pending_approval' | 'forgot'>(initialMode);
   const [method, setMethod] = useState<'phone' | 'email'>('phone');
-  const [countryCode, setCountryCode] = useState('+855');
+  const [phoneCountry, setPhoneCountry] = useState<CountryCode>('KH');
+  const countryCode = getCountryOption(phoneCountry)?.dialCode || '+855';
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -108,14 +106,28 @@ export function AuthScreen({
   const handleSendOtp = async () => {
     setError(null);
     setNotice(null);
+    let formattedDial = countryCode;
+    let formattedNational = phone;
+    let resolvedCountry = phoneCountry;
+    if (method === 'phone') {
+      const check = validateAndFormatPhone(phone, phoneCountry);
+      if (!check.valid || !check.dialCode || !check.nationalNumber) {
+        setError(check.error || 'Please enter a valid phone number.');
+        return;
+      }
+      formattedDial = check.dialCode;
+      formattedNational = check.nationalNumber;
+      resolvedCountry = check.country || phoneCountry;
+    }
     setOtpBusy(true);
     try {
       await apiFetch('/api/auth/send-otp', {
         method: 'POST',
         body: JSON.stringify({
           method: method === 'email' ? 'email' : 'sms',
-          countryCode,
-          phone: method === 'phone' ? phone : undefined,
+          countryCode: formattedDial,
+          phoneCountry: method === 'phone' ? resolvedCountry : undefined,
+          phone: method === 'phone' ? formattedNational : undefined,
           email: method === 'email' ? email : undefined,
         }),
       });
@@ -132,14 +144,16 @@ export function AuthScreen({
   const handleVerifyOtp = async () => {
     setError(null);
     setNotice(null);
+    const check = method === 'phone' ? validateAndFormatPhone(phone, phoneCountry) : null;
     setOtpBusy(true);
     try {
       const res = await apiFetch<{ verified: boolean; verificationToken: string }>('/api/auth/verify-otp', {
         method: 'POST',
         body: JSON.stringify({
           method: method === 'email' ? 'email' : 'sms',
-          countryCode,
-          phone: method === 'phone' ? phone : undefined,
+          countryCode: check?.valid && check.dialCode ? check.dialCode : countryCode,
+          phoneCountry: method === 'phone' ? (check?.country || phoneCountry) : undefined,
+          phone: method === 'phone' ? (check?.valid && check.nationalNumber ? check.nationalNumber : phone) : undefined,
           email: method === 'email' ? email : undefined,
           code: otpCode,
         }),
@@ -157,6 +171,7 @@ export function AuthScreen({
     e.preventDefault();
     setError(null);
     setNotice(null);
+    const check = method === 'phone' ? validateAndFormatPhone(phone, phoneCountry) : null;
     setSubmitting(true);
     try {
       const res = await apiFetch<{ token: string; user: UserProfile; wallet: WalletData }>(
@@ -165,8 +180,9 @@ export function AuthScreen({
           method: 'POST',
           body: JSON.stringify({
             method,
-            countryCode,
-            phone: method === 'phone' ? phone : undefined,
+            countryCode: check?.valid && check.dialCode ? check.dialCode : countryCode,
+            phoneCountry: method === 'phone' ? (check?.country || phoneCountry) : undefined,
+            phone: method === 'phone' ? (check?.valid && check.nationalNumber ? check.nationalNumber : phone) : undefined,
             email: method === 'email' ? email : undefined,
             password,
             rememberMe,
@@ -199,6 +215,23 @@ export function AuthScreen({
       setError(t(language, 'auth_terms_error'));
       return;
     }
+    if (RESTRICTED_COUNTRY_CODES.has(jurisdictionCode.toUpperCase())) {
+      setError('Registration is not permitted from the selected jurisdiction.');
+      return;
+    }
+    let formattedDial = countryCode;
+    let formattedNational = phone;
+    let resolvedCountry = phoneCountry;
+    if (method === 'phone') {
+      const check = validateAndFormatPhone(phone, phoneCountry);
+      if (!check.valid || !check.dialCode || !check.nationalNumber) {
+        setError(check.error || 'Please enter a valid phone number.');
+        return;
+      }
+      formattedDial = check.dialCode;
+      formattedNational = check.nationalNumber;
+      resolvedCountry = check.country || phoneCountry;
+    }
     setSubmitting(true);
     try {
       const res = await apiFetch<{
@@ -214,8 +247,9 @@ export function AuthScreen({
         method: 'POST',
         body: JSON.stringify({
           method: method === 'email' ? 'email' : 'phone',
-          countryCode,
-          phone: method === 'phone' ? phone : undefined,
+          countryCode: formattedDial,
+          phoneCountry: method === 'phone' ? resolvedCountry : undefined,
+          phone: method === 'phone' ? formattedNational : undefined,
           email: method === 'email' ? email : undefined,
           username: username.trim() || undefined,
           displayName: displayName.trim() || undefined,
@@ -426,17 +460,11 @@ export function AuthScreen({
                     {t(language, 'auth_phone_label')}
                   </label>
                   <div className="flex gap-2" dir="ltr">
-                    <select
-                      value={countryCode}
-                      onChange={(e) => setCountryCode(e.target.value)}
-                      className="h-12 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-800 focus:outline-none focus:border-orange-500"
-                    >
-                      {COUNTRY_CODES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
+                    <PhoneCountrySelect
+                      value={phoneCountry}
+                      onChange={setPhoneCountry}
+                      language={language}
+                    />
                     <input
                       type="tel"
                       value={phone}
@@ -603,17 +631,11 @@ export function AuthScreen({
                     {t(language, 'auth_phone_label')}
                   </label>
                   <div className="flex gap-2" dir="ltr">
-                    <select
-                      value={countryCode}
-                      onChange={(e) => setCountryCode(e.target.value)}
-                      className="h-12 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-800 focus:outline-none focus:border-orange-500"
-                    >
-                      {COUNTRY_CODES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
+                    <PhoneCountrySelect
+                      value={phoneCountry}
+                      onChange={setPhoneCountry}
+                      language={language}
+                    />
                     <input
                       type="tel"
                       value={phone}
@@ -782,22 +804,15 @@ export function AuthScreen({
                     />
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                     {t(language, 'auth_region')}
                   </label>
-                  <select
+                  <RegionCountrySelect
                     value={jurisdictionCode}
-                    onChange={(e) => setJurisdictionCode(e.target.value)}
-                    className="w-full h-12 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-orange-500"
-                  >
-                    <option value="IN">{t(language, 'auth_region_india')}</option>
-                    <option value="KH">{t(language, 'auth_region_cambodia')}</option>
-                    <option value="SG">{t(language, 'auth_region_singapore')}</option>
-                    <option value="US">{t(language, 'auth_region_us')}</option>
-                    <option value="GB">{t(language, 'auth_region_uk')}</option>
-                    <option value="OTHER">{t(language, 'auth_region_other')}</option>
-                  </select>
+                    onChange={setJurisdictionCode}
+                    language={language}
+                  />
                 </div>
               </div>
 
