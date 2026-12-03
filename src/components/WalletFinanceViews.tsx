@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Building2,
   Plus,
+  Pencil,
   Trash2,
   CheckCircle2,
   AlertCircle,
@@ -45,6 +46,12 @@ const COUNTRY_BANK_PROFILES: Record<
     routingPlaceholder: '9-digit routing number',
     banks: ['Chase Bank', 'Bank of America', 'Wells Fargo', 'Citibank'],
   },
+  GB: {
+    label: 'United Kingdom (GB)',
+    routingLabel: 'Sort Code / SWIFT',
+    routingPlaceholder: 'e.g. 200000 or HBUKGB4B',
+    banks: ['Barclays', 'HSBC UK', 'Lloyds Bank', 'NatWest', 'Monzo'],
+  },
   SG: {
     label: 'Singapore (SG)',
     routingLabel: 'Bank / SWIFT Code',
@@ -78,6 +85,15 @@ export function WalletFinanceViews({
   const [channels, setChannels] = useState<any[]>([]);
   const [depositConfigured, setDepositConfigured] = useState<boolean>(false);
   const [withdrawalConfigured, setWithdrawalConfigured] = useState<boolean>(false);
+  const [withdrawalRail, setWithdrawalRail] = useState<{
+    minAmount: number;
+    maxAmount: number;
+    feePercent: number;
+    flatFee: number;
+    providerLabel: string;
+    supportedCountries?: string[];
+  }>({ minAmount: 10, maxAmount: 50000, feePercent: 0, flatFee: 0, providerLabel: 'Not configured' });
+  const [pendingWithdrawals, setPendingWithdrawals] = useState<string>('0.00');
   const [selectedChannelCode, setSelectedChannelCode] = useState<string>('');
   const [depositAmount, setDepositAmount] = useState<number>(500);
   const [activeOrder, setActiveOrder] = useState<any>(null);
@@ -87,6 +103,7 @@ export function WalletFinanceViews({
   // Bank accounts state
   const [bankList, setBankList] = useState<any[]>([]);
   const [showBankForm, setShowBankForm] = useState(false);
+  const [editingBankId, setEditingBankId] = useState<number | null>(null);
   const [bankCountry, setBankCountry] = useState('IN');
   const [bankName, setBankName] = useState('');
   const [recipientName, setRecipientName] = useState('');
@@ -97,6 +114,7 @@ export function WalletFinanceViews({
   // Withdrawal state
   const [selectedBankId, setSelectedBankId] = useState<number | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState('100');
+  const [withdrawIdemKey, setWithdrawIdemKey] = useState(() => createIdempotencyKey('wd'));
   const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
 
   const [busy, setBusy] = useState(false);
@@ -153,9 +171,22 @@ export function WalletFinanceViews({
         apiFetch('/api/wallet/withdrawals'),
       ]);
       setLedgerItems(sumRes.transactions || []);
+      setPendingWithdrawals(String(sumRes.pendingWithdrawals || '0.00'));
       setChannels(chRes.channels || []);
       setDepositConfigured(Boolean(chRes.depositProviderConfigured));
       setWithdrawalConfigured(Boolean(chRes.withdrawalProviderConfigured));
+      if (chRes.withdrawalRail) {
+        setWithdrawalRail({
+          minAmount: Number(chRes.withdrawalRail.minAmount || 10),
+          maxAmount: Number(chRes.withdrawalRail.maxAmount || 50000),
+          feePercent: Number(chRes.withdrawalRail.feePercent || 0),
+          flatFee: Number(chRes.withdrawalRail.flatFee || 0),
+          providerLabel: String(chRes.withdrawalRail.providerLabel || 'Not configured'),
+          supportedCountries: Array.isArray(chRes.withdrawalRail.supportedCountries)
+            ? chRes.withdrawalRail.supportedCountries
+            : undefined,
+        });
+      }
       if (chRes.channels?.length && !selectedChannelCode) {
         setSelectedChannelCode(chRes.channels[0].code);
       }
@@ -242,21 +273,32 @@ export function WalletFinanceViews({
     setBusy(true);
     setFeedback(null);
     try {
-      await apiFetch('/api/wallet/bank-accounts', {
-        method: 'POST',
-        body: JSON.stringify({
-          countryCode: bankCountry,
-          bankName,
-          recipientName,
-          accountNumber,
-          routingCodeLabel: countryProfile.routingLabel,
-          routingCodeValue: routingValue,
-          phoneNumber: bankPhone,
-          isDefault: true,
-        }),
-      });
+      const payload: Record<string, unknown> = {
+        countryCode: bankCountry,
+        bankName,
+        recipientName,
+        routingCodeLabel: countryProfile.routingLabel,
+        routingCodeValue: routingValue,
+        phoneNumber: bankPhone,
+        isDefault: true,
+      };
+      if (accountNumber.trim()) {
+        payload.accountNumber = accountNumber.trim();
+      }
+      if (editingBankId) {
+        await apiFetch(`/api/wallet/bank-accounts/${editingBankId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch('/api/wallet/bank-accounts', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
       setFeedback({ type: 'success', text: t(language, 'banks_saved_success') });
       setShowBankForm(false);
+      setEditingBankId(null);
       setBankName('');
       setRecipientName('');
       setAccountNumber('');
@@ -270,10 +312,28 @@ export function WalletFinanceViews({
     }
   };
 
+  const handleSetDefaultBank = async (id: number) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/wallet/bank-accounts/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isDefault: true }),
+      });
+      setSelectedBankId(id);
+      await loadWalletData();
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: translateError(language, err?.message) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteBank = async (id: number) => {
     setBusy(true);
     try {
       await apiFetch(`/api/wallet/bank-accounts/${id}`, { method: 'DELETE' });
+      if (editingBankId === id) setEditingBankId(null);
       await loadWalletData();
     } catch (err: any) {
       setFeedback({ type: 'error', text: translateError(language, err?.message) });
@@ -288,6 +348,19 @@ export function WalletFinanceViews({
       setFeedback({ type: 'error', text: t(language, 'withdraw_bind_bank_first') });
       return;
     }
+    const amt = parseFloat(withdrawAmount);
+    const avail = parseFloat(wallet.availableBalance);
+    if (!Number.isFinite(amt) || amt < withdrawalRail.minAmount || amt > withdrawalRail.maxAmount) {
+      setFeedback({
+        type: 'error',
+        text: `Withdrawal amount must be between ${formatCurrency(withdrawalRail.minAmount, currency, language)} and ${formatCurrency(withdrawalRail.maxAmount, currency, language)}.`,
+      });
+      return;
+    }
+    if (amt > avail) {
+      setFeedback({ type: 'error', text: 'Insufficient available balance for withdrawal.' });
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
@@ -295,10 +368,11 @@ export function WalletFinanceViews({
         method: 'POST',
         body: JSON.stringify({
           bankAccountId: selectedBankId,
-          amount: parseFloat(withdrawAmount),
-          idempotencyKey: createIdempotencyKey('wd'),
+          amount: amt,
+          idempotencyKey: withdrawIdemKey,
         }),
       });
+      setWithdrawIdemKey(createIdempotencyKey('wd'));
       setFeedback({ type: 'success', text: res.message });
       await Promise.all([refreshAccount(), loadWalletData()]);
     } catch (err: any) {
@@ -959,6 +1033,26 @@ export function WalletFinanceViews({
                 </div>
 
                 <div>
+                  <div className="grid grid-cols-3 gap-2 mb-3 text-[11px]">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                      <div className="text-slate-500">Available</div>
+                      <div className="font-mono-num font-bold text-slate-900 mt-0.5">
+                        {formatCurrency(wallet.availableBalance, currency, language)}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                      <div className="text-slate-500">Reserved Wagers</div>
+                      <div className="font-mono-num font-bold text-slate-900 mt-0.5">
+                        {formatCurrency(wallet.reservedBalance, currency, language)}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                      <div className="text-slate-500">Pending Withdrawals</div>
+                      <div className="font-mono-num font-bold text-amber-700 mt-0.5">
+                        {formatCurrency(pendingWithdrawals, currency, language)}
+                      </div>
+                    </div>
+                  </div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {t(language, 'withdraw_amount_label', {
                       available: formatCurrency(wallet.availableBalance, currency, language),
@@ -967,15 +1061,35 @@ export function WalletFinanceViews({
                   <input
                     type="number"
                     dir="ltr"
-                    min={10}
-                    max={parseFloat(wallet.availableBalance)}
+                    min={withdrawalRail.minAmount}
+                    max={Math.min(withdrawalRail.maxAmount, Math.max(0, parseFloat(wallet.availableBalance)))}
                     step="0.01"
                     value={withdrawAmount}
-                    onChange={(e) => setWithdrawAmount(e.target.value)}
+                    onChange={(e) => {
+                      setWithdrawAmount(e.target.value);
+                      setWithdrawIdemKey(createIdempotencyKey('wd'));
+                    }}
                     required
                     disabled={!withdrawalConfigured}
                     className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-200 text-base font-mono-num font-bold text-slate-900 focus:outline-none focus:border-orange-500 disabled:opacity-50"
                   />
+                  {(() => {
+                    const amt = parseFloat(withdrawAmount) || 0;
+                    const fee = Math.max(0, (amt * withdrawalRail.feePercent) / 100 + withdrawalRail.flatFee);
+                    const net = Math.max(0, amt - fee);
+                    return (
+                      <div className="mt-2 p-3 rounded-xl bg-orange-50/60 border border-orange-100 text-xs space-y-1">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Withdrawal Fee</span>
+                          <span className="font-mono-num font-semibold">{formatCurrency(fee, currency, language)}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-900 font-bold">
+                          <span>Final Payout Amount</span>
+                          <span className="font-mono-num text-[#F54E2E]">{formatCurrency(net, currency, language)}</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <p className="text-xs text-slate-500">
@@ -1062,7 +1176,16 @@ export function WalletFinanceViews({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowBankForm(!showBankForm)}
+                onClick={() => {
+                  setEditingBankId(null);
+                  setBankCountry('IN');
+                  setBankName('');
+                  setRecipientName('');
+                  setAccountNumber('');
+                  setRoutingValue('');
+                  setBankPhone('');
+                  setShowBankForm(!showBankForm);
+                }}
                 className="h-9 px-3.5 rounded-full wingo-gradient text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" /> {t(language, 'banks_add_btn')}
@@ -1090,8 +1213,13 @@ export function WalletFinanceViews({
                         <Building2 className="w-5 h-5" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-slate-900 truncate">
-                          {b.bankName} · {b.countryCode}
+                        <div className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">
+                          <span>{b.bankName} · {b.countryCode}</span>
+                          {b.isDefault && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+                              Default
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-600 font-mono-num" dir="ltr">
                           {b.recipientName} · {b.accountNumberMasked}
@@ -1101,14 +1229,42 @@ export function WalletFinanceViews({
                         </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteBank(b.id)}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-red-500 rounded-lg"
-                      aria-label={t(language, 'common_remove')}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {!b.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => handleSetDefaultBank(b.id)}
+                          className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Default
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingBankId(b.id);
+                          setBankCountry(b.countryCode || 'IN');
+                          setBankName(b.bankName || '');
+                          setRecipientName(b.recipientName || '');
+                          setAccountNumber('');
+                          setRoutingValue(b.routingCodeValue || '');
+                          setBankPhone(b.phoneNumber || '');
+                          setShowBankForm(true);
+                        }}
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-[#F54E2E] rounded-lg"
+                        aria-label="Edit bank account"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBank(b.id)}
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-red-500 rounded-lg"
+                        aria-label={t(language, 'common_remove')}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -1121,7 +1277,7 @@ export function WalletFinanceViews({
               className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-4"
             >
               <h3 className="text-sm font-display font-bold text-slate-900">
-                {t(language, 'banks_form_title')}
+                {editingBankId ? 'Edit Bank Account' : t(language, 'banks_form_title')}
               </h3>
 
               <div>
@@ -1187,8 +1343,8 @@ export function WalletFinanceViews({
                   dir="ltr"
                   value={accountNumber}
                   onChange={(e) => setAccountNumber(e.target.value)}
-                  placeholder={t(language, 'banks_account_placeholder')}
-                  required
+                  placeholder={editingBankId ? 'Leave blank to keep existing account number' : t(language, 'banks_account_placeholder')}
+                  required={!editingBankId}
                   className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono-num text-slate-900 focus:outline-none focus:border-orange-500"
                 />
               </div>
