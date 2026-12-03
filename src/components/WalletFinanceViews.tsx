@@ -21,50 +21,11 @@ import {
 import { apiFetch, createIdempotencyKey, formatCurrency } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatLocaleDateTime, t, translateError, translateStatus } from '../lib/i18n';
+import { RegionCountrySelect } from './CountrySelect';
+import { getCountryBankProfile, validateClientBankInput } from '../lib/bankProfiles';
+import { getLocalizedCountryName, RESTRICTED_COUNTRY_CODES } from '../lib/countries';
 
 type FinanceSubTab = 'overview' | 'deposit' | 'withdraw' | 'banks';
-
-const COUNTRY_BANK_PROFILES: Record<
-  string,
-  { label: string; routingLabel: string; routingPlaceholder: string; banks: string[] }
-> = {
-  IN: {
-    label: 'India (IN)',
-    routingLabel: 'IFSC Code',
-    routingPlaceholder: 'e.g. SBIN0001234',
-    banks: ['State Bank of India', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Kotak Mahindra Bank'],
-  },
-  KH: {
-    label: 'Cambodia (KH)',
-    routingLabel: 'SWIFT / BIC',
-    routingPlaceholder: 'e.g. ABAAKHPP',
-    banks: ['ABA Bank', 'ACLEDA Bank', 'Wing Bank', 'Canadia Bank', 'Prince Bank'],
-  },
-  US: {
-    label: 'United States (US)',
-    routingLabel: 'ABA Routing Number',
-    routingPlaceholder: '9-digit routing number',
-    banks: ['Chase Bank', 'Bank of America', 'Wells Fargo', 'Citibank'],
-  },
-  GB: {
-    label: 'United Kingdom (GB)',
-    routingLabel: 'Sort Code / SWIFT',
-    routingPlaceholder: 'e.g. 200000 or HBUKGB4B',
-    banks: ['Barclays', 'HSBC UK', 'Lloyds Bank', 'NatWest', 'Monzo'],
-  },
-  SG: {
-    label: 'Singapore (SG)',
-    routingLabel: 'Bank / SWIFT Code',
-    routingPlaceholder: 'e.g. DBSSSGSG',
-    banks: ['DBS Bank', 'OCBC Bank', 'UOB'],
-  },
-  GLOBAL: {
-    label: 'International / IBAN',
-    routingLabel: 'SWIFT / BIC',
-    routingPlaceholder: '8 or 11 character SWIFT',
-    banks: ['Standard Chartered', 'HSBC', 'Revolut', 'Wise Business', 'Other Bank'],
-  },
-};
 
 export function WalletFinanceViews({
   initialSubTab = 'overview',
@@ -92,6 +53,18 @@ export function WalletFinanceViews({
     flatFee: number;
     providerLabel: string;
     supportedCountries?: string[];
+    countryConfigs?: Record<
+      string,
+      {
+        enabled: boolean;
+        currency: string;
+        minAmount: number;
+        maxAmount: number;
+        feePercent: number;
+        flatFee: number;
+        exchangeRateNote?: string;
+      }
+    >;
   }>({ minAmount: 10, maxAmount: 50000, feePercent: 0, flatFee: 0, providerLabel: 'Not configured' });
   const [pendingWithdrawals, setPendingWithdrawals] = useState<string>('0.00');
   const [selectedChannelCode, setSelectedChannelCode] = useState<string>('');
@@ -104,7 +77,13 @@ export function WalletFinanceViews({
   const [bankList, setBankList] = useState<any[]>([]);
   const [showBankForm, setShowBankForm] = useState(false);
   const [editingBankId, setEditingBankId] = useState<number | null>(null);
-  const [bankCountry, setBankCountry] = useState('IN');
+  const defaultCountry =
+    user?.jurisdictionCode &&
+    user.jurisdictionCode !== 'OTHER' &&
+    !RESTRICTED_COUNTRY_CODES.has(user.jurisdictionCode.toUpperCase())
+      ? user.jurisdictionCode.toUpperCase()
+      : '';
+  const [bankCountry, setBankCountry] = useState(defaultCountry);
   const [bankName, setBankName] = useState('');
   const [recipientName, setRecipientName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
@@ -185,6 +164,10 @@ export function WalletFinanceViews({
           supportedCountries: Array.isArray(chRes.withdrawalRail.supportedCountries)
             ? chRes.withdrawalRail.supportedCountries
             : undefined,
+          countryConfigs:
+            chRes.withdrawalRail.countryConfigs && typeof chRes.withdrawalRail.countryConfigs === 'object'
+              ? chRes.withdrawalRail.countryConfigs
+              : undefined,
         });
       }
       if (chRes.channels?.length && !selectedChannelCode) {
@@ -226,7 +209,7 @@ export function WalletFinanceViews({
 
   const currency = wallet.currency || 'USD';
   const activeChannel = channels.find((c) => c.code === selectedChannelCode) || channels[0];
-  const countryProfile = COUNTRY_BANK_PROFILES[bankCountry] || COUNTRY_BANK_PROFILES.IN;
+  const countryProfile = getCountryBankProfile(bankCountry || 'KH');
 
   const handleCreateDeposit = async () => {
     if (!activeChannel) return;
@@ -270,6 +253,20 @@ export function WalletFinanceViews({
 
   const handleAddBank = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!bankCountry) {
+      setFeedback({ type: 'error', text: 'Please select a bank country.' });
+      return;
+    }
+    const validationError = validateClientBankInput({
+      countryCode: bankCountry,
+      accountNumber,
+      routingCodeValue: routingValue,
+      isEdit: Boolean(editingBankId),
+    });
+    if (validationError) {
+      setFeedback({ type: 'error', text: validationError });
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
@@ -278,7 +275,7 @@ export function WalletFinanceViews({
         bankName,
         recipientName,
         routingCodeLabel: countryProfile.routingLabel,
-        routingCodeValue: routingValue,
+        routingCodeValue: routingValue.trim() || 'LOCAL',
         phoneNumber: bankPhone,
         isDefault: true,
       };
@@ -1000,35 +997,62 @@ export function WalletFinanceViews({
                     {t(language, 'withdraw_dest_bank')}
                   </label>
                   <div className="space-y-2">
-                    {bankList.map((b) => (
-                      <label
-                        key={b.id}
-                        className={`flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer transition-colors ${
-                          selectedBankId === b.id
-                            ? 'border-[#F54E2E] bg-orange-50/50'
-                            : 'border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <input
-                            type="radio"
-                            name="bankAccount"
-                            checked={selectedBankId === b.id}
-                            onChange={() => setSelectedBankId(b.id)}
-                            className="accent-[#F54E2E]"
-                          />
-                          <div>
-                            <div className="text-xs font-bold text-slate-900">
-                              {b.bankName} ({b.countryCode})
-                            </div>
-                            <div className="text-xs text-slate-500 font-mono-num" dir="ltr">
-                              {b.recipientName} · {b.accountNumberMasked} · {b.routingCodeLabel}:{' '}
-                              {b.routingCodeValue}
+                    {bankList.map((b) => {
+                      const cRule = withdrawalRail.countryConfigs?.[b.countryCode];
+                      const countryListed =
+                        !withdrawalRail.supportedCountries ||
+                        withdrawalRail.supportedCountries.length === 0 ||
+                        withdrawalRail.supportedCountries.includes(b.countryCode);
+                      const isCountrySupported =
+                        withdrawalConfigured && countryListed && (cRule ? cRule.enabled : true);
+                      return (
+                        <label
+                          key={b.id}
+                          className={`flex items-center justify-between gap-2 p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                            selectedBankId === b.id
+                              ? 'border-[#F54E2E] bg-orange-50/50'
+                              : 'border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="radio"
+                              name="bankAccount"
+                              checked={selectedBankId === b.id}
+                              onChange={() => {
+                                setSelectedBankId(b.id);
+                                setWithdrawIdemKey(createIdempotencyKey('wd'));
+                              }}
+                              className="accent-[#F54E2E] shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                <span>
+                                  {b.bankName} ({getLocalizedCountryName(b.countryCode, language)} · {b.countryCode})
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                    isCountrySupported
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-slate-100 text-slate-500'
+                                  }`}
+                                >
+                                  {!withdrawalConfigured
+                                    ? 'Rail Pending'
+                                    : isCountrySupported
+                                      ? `Supported (${cRule?.currency || currency})`
+                                      : 'Unavailable'}
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-500 font-mono-num truncate" dir="ltr">
+                                {b.recipientName} · {b.accountNumberMasked} · {b.routingCodeLabel}:{' '}
+                                {b.routingCodeValue}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </label>
-                    ))}
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1074,11 +1098,29 @@ export function WalletFinanceViews({
                     className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-200 text-base font-mono-num font-bold text-slate-900 focus:outline-none focus:border-orange-500 disabled:opacity-50"
                   />
                   {(() => {
+                    const selectedBank = bankList.find((b) => b.id === selectedBankId);
+                    const cRule = selectedBank ? withdrawalRail.countryConfigs?.[selectedBank.countryCode] : undefined;
+                    const activeFeePercent = cRule ? cRule.feePercent : withdrawalRail.feePercent;
+                    const activeFlatFee = cRule ? cRule.flatFee : withdrawalRail.flatFee;
+                    const activeMin = cRule ? cRule.minAmount : withdrawalRail.minAmount;
+                    const activeMax = cRule ? cRule.maxAmount : withdrawalRail.maxAmount;
                     const amt = parseFloat(withdrawAmount) || 0;
-                    const fee = Math.max(0, (amt * withdrawalRail.feePercent) / 100 + withdrawalRail.flatFee);
+                    const fee = Math.max(0, (amt * activeFeePercent) / 100 + activeFlatFee);
                     const net = Math.max(0, amt - fee);
                     return (
                       <div className="mt-2 p-3 rounded-xl bg-orange-50/60 border border-orange-100 text-xs space-y-1">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Destination Limits ({cRule?.currency || currency})</span>
+                          <span className="font-mono-num">
+                            {formatCurrency(activeMin, currency, language)} – {formatCurrency(activeMax, currency, language)}
+                          </span>
+                        </div>
+                        {cRule?.exchangeRateNote && (
+                          <div className="flex justify-between text-slate-600">
+                            <span>FX / Payout Note</span>
+                            <span>{cRule.exchangeRateNote}</span>
+                          </div>
+                        )}
                         <div className="flex justify-between text-slate-600">
                           <span>Withdrawal Fee</span>
                           <span className="font-mono-num font-semibold">{formatCurrency(fee, currency, language)}</span>
@@ -1178,7 +1220,7 @@ export function WalletFinanceViews({
                 type="button"
                 onClick={() => {
                   setEditingBankId(null);
-                  setBankCountry('IN');
+                  setBankCountry(defaultCountry);
                   setBankName('');
                   setRecipientName('');
                   setAccountNumber('');
@@ -1284,20 +1326,15 @@ export function WalletFinanceViews({
                 <label className="block text-xs font-semibold text-slate-800 mb-1.5">
                   {t(language, 'banks_country_label')}
                 </label>
-                <select
+                <RegionCountrySelect
                   value={bankCountry}
-                  onChange={(e) => {
-                    setBankCountry(e.target.value);
+                  onChange={(iso) => {
+                    setBankCountry(iso);
                     setBankName('');
+                    setRoutingValue('');
                   }}
-                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-orange-500"
-                >
-                  {Object.entries(COUNTRY_BANK_PROFILES).map(([code, p]) => (
-                    <option key={code} value={code}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
+                  language={language}
+                />
               </div>
 
               <div>
@@ -1336,14 +1373,14 @@ export function WalletFinanceViews({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-800 mb-1.5">
-                  {t(language, 'banks_account_label')}
+                  {countryProfile.accountLabel}
                 </label>
                 <input
                   type="text"
                   dir="ltr"
                   value={accountNumber}
                   onChange={(e) => setAccountNumber(e.target.value)}
-                  placeholder={editingBankId ? 'Leave blank to keep existing account number' : t(language, 'banks_account_placeholder')}
+                  placeholder={editingBankId ? 'Leave blank to keep existing value' : countryProfile.accountPlaceholder}
                   required={!editingBankId}
                   className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono-num text-slate-900 focus:outline-none focus:border-orange-500"
                 />
@@ -1374,7 +1411,7 @@ export function WalletFinanceViews({
                     value={routingValue}
                     onChange={(e) => setRoutingValue(e.target.value)}
                     placeholder={countryProfile.routingPlaceholder}
-                    required
+                    required={countryProfile.routingRequired}
                     className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono-num uppercase text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>

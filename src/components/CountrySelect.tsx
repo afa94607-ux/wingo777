@@ -226,10 +226,14 @@ export function RegionCountrySelect({
   const [open, setOpen] = useState(false);
   const upper = value.toUpperCase();
   const current = getCountryOption(upper);
-  const label = current
-    ? getLocalizedCountryName(current.iso2, language)
+  const label = !upper
+    ? 'Select country...'
+    : current
+    ? `${getLocalizedCountryName(current.iso2, language)} (${current.iso2})`
     : upper === 'OTHER'
     ? 'Other Region'
+    : upper === 'GLOBAL'
+    ? 'International / IBAN (GLOBAL)'
     : upper;
 
   return (
