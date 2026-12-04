@@ -42,10 +42,13 @@ import {
   translateStatus,
 } from '../lib/i18n';
 import { ColorDots, NumberBall } from './WinGoBrand';
+import { computeRoundTiming, createClockAnchor, type ServerClockAnchor } from '../lib/syncClock';
 
 interface LiveGameState {
   serverTimeMs: number;
+  serverNow?: number;
   mode: WinGoMode;
+  modePaused?: boolean;
   modeConfig: {
     mode: WinGoMode;
     label: string;
@@ -124,8 +127,11 @@ export function WinGoGameView({
   const { user, wallet, refreshAccount, language } = useAuth();
   const [mode, setMode] = useState<WinGoMode>('30s');
   const [state, setState] = useState<LiveGameState | null>(null);
-  const [clockOffsetMs, setClockOffsetMs] = useState(0);
-  const [nowTickMs, setNowTickMs] = useState(Date.now());
+  const [clockAnchor, setClockAnchor] = useState<ServerClockAnchor | null>(null);
+  const [perfTickMs, setPerfTickMs] = useState(() => performance.now());
+  const stateReqSeqRef = useRef(0);
+  const activeModeRef = useRef<WinGoMode>('30s');
+  activeModeRef.current = mode;
   const [announcement, setAnnouncement] = useState<string>(
     'WinGo runs authoritative server-timed rounds with SHA-256 seed commitments and transactional PostgreSQL settlements.'
   );
@@ -159,9 +165,19 @@ export function WinGoGameView({
   const [selectedRoundProof, setSelectedRoundProof] = useState<any>(null);
 
   const loadModeState = useCallback(async (targetMode: WinGoMode) => {
+    const reqSeq = ++stateReqSeqRef.current;
+    const t0 = performance.now();
     try {
-      const data = await apiFetch<LiveGameState>(`/api/game/state/${targetMode}`);
-      setClockOffsetMs(data.serverTimeMs - Date.now());
+      const data = await apiFetch<LiveGameState>(`/api/game/state/${targetMode}`, {
+        cache: 'no-store',
+      });
+      const t1 = performance.now();
+      // Discard stale or out-of-order responses or responses for a previous mode
+      if (reqSeq !== stateReqSeqRef.current || activeModeRef.current !== targetMode) {
+        return;
+      }
+      setClockAnchor(createClockAnchor(data.serverTimeMs, t0, t1));
+      setPerfTickMs(t1);
       setState((prev) => {
         if (
           prev &&
@@ -238,25 +254,47 @@ export function WinGoGameView({
     loadMyBets();
   }, [loadMyBets, state?.currentRound.periodId]);
 
-  // Live 250ms client ticker anchored strictly to server clock offset
+  // Monotonic 200ms client ticker anchored strictly to latency-compensated server clock
   useEffect(() => {
     const id = setInterval(() => {
-      setNowTickMs(Date.now());
-    }, 250);
+      setPerfTickMs(performance.now());
+    }, 200);
     return () => clearInterval(id);
   }, []);
 
-  // Poll authoritative server state every 3s, and immediately when round hits 0
-  const authoritativeNow = nowTickMs + clockOffsetMs;
-  const endsAtMs = state ? Date.parse(state.currentRound.endsAt) : 0;
-  const closesAtMs = state ? Date.parse(state.currentRound.closesAt) : 0;
-  const remainingSec = state ? Math.max(0, Math.ceil((endsAtMs - authoritativeNow) / 1000)) : 0;
-  const bettingOpen = state ? authoritativeNow < closesAtMs && state.currentRound.status === 'open' : false;
+  // Resync immediately on tab visibility change or network reconnection
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadModeState(activeModeRef.current);
+      }
+    };
+    const onOnline = () => {
+      loadModeState(activeModeRef.current);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [loadModeState]);
+
+  const liveTiming = computeRoundTiming({
+    anchor: clockAnchor,
+    bettingClosesAtIso: state?.currentRound.closesAt,
+    resultAtIso: state?.currentRound.endsAt,
+    roundStatus: state?.currentRound.status,
+    modePaused: state?.modePaused,
+    perfNowMs: perfTickMs,
+  });
+  const remainingSec = state ? liveTiming.remainingSeconds : 0;
+  const bettingOpen = state ? liveTiming.bettingOpen : false;
 
   useEffect(() => {
     const poll = setInterval(() => {
       loadModeState(mode);
-    }, 3000);
+    }, 4000);
     return () => clearInterval(poll);
   }, [mode, loadModeState]);
 
