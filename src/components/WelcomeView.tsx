@@ -289,7 +289,7 @@ export function WelcomeView({
 
       {/* Top Curved Brand Header */}
       <header
-        className="relative z-10 text-white pb-5 sm:pb-6 border-b-2 border-[#FFD700]/80 shadow-[0_10px_30px_rgba(185,8,8,0.28)]"
+        className="relative z-20 text-white pb-5 sm:pb-6 border-b-2 border-[#FFD700]/80 shadow-[0_10px_30px_rgba(185,8,8,0.28)]"
         style={{
           background:
             'linear-gradient(108deg, #FF8500 0%, #FF5500 32%, #EF190D 68%, #B90808 100%)',
