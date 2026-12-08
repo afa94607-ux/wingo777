@@ -88,12 +88,20 @@ export function WalletFinanceViews({
   const [recipientName, setRecipientName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [routingValue, setRoutingValue] = useState('');
+  const [bankCurrency, setBankCurrency] = useState('USD');
+  const [bankAdditionalInfo, setBankAdditionalInfo] = useState('');
   const [bankPhone, setBankPhone] = useState('');
 
-  // Withdrawal state
+  // Withdrawal state (USDT TRC20 + Bank Transfer)
+  const [withdrawMethod, setWithdrawMethod] = useState<'usdt_trc20' | 'bank_transfer'>('usdt_trc20');
+  const [savedUsdtWallet, setSavedUsdtWallet] = useState<any>(null);
+  const [usdtAddress, setUsdtAddress] = useState('');
+  const [usdtConfirmAddress, setUsdtConfirmAddress] = useState('');
+  const [editingUsdt, setEditingUsdt] = useState(false);
   const [selectedBankId, setSelectedBankId] = useState<number | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState('100');
   const [withdrawIdemKey, setWithdrawIdemKey] = useState(() => createIdempotencyKey('wd'));
+  const [confirmWithdrawOpen, setConfirmWithdrawOpen] = useState(false);
   const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
 
   const [busy, setBusy] = useState(false);
@@ -142,18 +150,20 @@ export function WalletFinanceViews({
     if (!user) return;
     setLoadingLedger(true);
     try {
-      const [sumRes, chRes, depRes, bankRes, wdRes] = await Promise.all([
+      const [sumRes, chRes, depRes, bankRes, wdRes, usdtRes] = await Promise.all([
         apiFetch(`/api/wallet/summary?type=${ledgerFilter}`),
         apiFetch('/api/wallet/payment-channels'),
         apiFetch('/api/wallet/deposits'),
         apiFetch('/api/wallet/bank-accounts'),
         apiFetch('/api/wallet/withdrawals'),
+        apiFetch('/api/wallet/usdt-wallet'),
       ]);
       setLedgerItems(sumRes.transactions || []);
       setPendingWithdrawals(String(sumRes.pendingWithdrawals || '0.00'));
       setChannels(chRes.channels || []);
       setDepositConfigured(Boolean(chRes.depositProviderConfigured));
       setWithdrawalConfigured(Boolean(chRes.withdrawalProviderConfigured));
+      setSavedUsdtWallet(usdtRes?.usdtWallet || null);
       if (chRes.withdrawalRail) {
         setWithdrawalRail({
           minAmount: Number(chRes.withdrawalRail.minAmount || 10),
@@ -276,6 +286,8 @@ export function WalletFinanceViews({
         recipientName,
         routingCodeLabel: countryProfile.routingLabel,
         routingCodeValue: routingValue.trim() || 'LOCAL',
+        currency: bankCurrency || 'USD',
+        additionalInfo: bankAdditionalInfo.trim() || undefined,
         phoneNumber: bankPhone,
         isDefault: true,
       };
@@ -300,6 +312,8 @@ export function WalletFinanceViews({
       setRecipientName('');
       setAccountNumber('');
       setRoutingValue('');
+      setBankCurrency('USD');
+      setBankAdditionalInfo('');
       setBankPhone('');
       await loadWalletData();
     } catch (err: any) {
@@ -339,40 +353,119 @@ export function WalletFinanceViews({
     }
   };
 
-  const handleRequestWithdrawal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedBankId) {
-      setFeedback({ type: 'error', text: t(language, 'withdraw_bind_bank_first') });
+  const handleSaveUsdtWallet = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const addr = usdtAddress.trim();
+    const confirmAddr = usdtConfirmAddress.trim();
+    if (!addr || !confirmAddr) {
+      setFeedback({ type: 'error', text: 'Please enter and confirm your TRON (TRC20) wallet address.' });
       return;
     }
+    if (addr !== confirmAddr) {
+      setFeedback({ type: 'error', text: 'Wallet address and confirmation address do not match.' });
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch('/api/wallet/usdt-wallet', {
+        method: 'PUT',
+        body: JSON.stringify({
+          cryptocurrency: 'USDT',
+          network: 'TRON (TRC20)',
+          walletAddress: addr,
+          confirmWalletAddress: confirmAddr,
+        }),
+      });
+      setSavedUsdtWallet(res.usdtWallet);
+      setEditingUsdt(false);
+      setUsdtAddress('');
+      setUsdtConfirmAddress('');
+      setFeedback({ type: 'success', text: 'USDT (TRC20) withdrawal wallet saved securely.' });
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: translateError(language, err?.message) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenWithdrawConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
     const amt = parseFloat(withdrawAmount);
     const avail = parseFloat(wallet.availableBalance);
-    if (!Number.isFinite(amt) || amt < withdrawalRail.minAmount || amt > withdrawalRail.maxAmount) {
-      setFeedback({
-        type: 'error',
-        text: `Withdrawal amount must be between ${formatCurrency(withdrawalRail.minAmount, currency, language)} and ${formatCurrency(withdrawalRail.maxAmount, currency, language)}.`,
-      });
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setFeedback({ type: 'error', text: 'Please enter a valid positive withdrawal amount.' });
       return;
     }
     if (amt > avail) {
       setFeedback({ type: 'error', text: 'Insufficient available balance for withdrawal.' });
       return;
     }
+    if (withdrawMethod === 'usdt_trc20') {
+      if (!savedUsdtWallet && !usdtAddress.trim()) {
+        setFeedback({ type: 'error', text: 'Please enter and save a valid USDT (TRC20) wallet address.' });
+        return;
+      }
+      if (usdtAddress.trim() && usdtAddress.trim() !== usdtConfirmAddress.trim()) {
+        setFeedback({ type: 'error', text: 'Wallet address and confirmation address do not match.' });
+        return;
+      }
+      if (amt < 2) {
+        setFeedback({ type: 'error', text: 'Minimum USDT (TRC20) sandbox withdrawal amount is 2.00.' });
+        return;
+      }
+    } else {
+      if (!selectedBankId) {
+        setFeedback({ type: 'error', text: t(language, 'withdraw_bind_bank_first') });
+        return;
+      }
+      if (amt < 1 || amt > withdrawalRail.maxAmount) {
+        setFeedback({
+          type: 'error',
+          text: `Withdrawal amount must be between ${formatCurrency(1, currency, language)} and ${formatCurrency(withdrawalRail.maxAmount, currency, language)}.`,
+        });
+        return;
+      }
+    }
+    setConfirmWithdrawOpen(true);
+  };
+
+  const handleConfirmWithdrawal = async () => {
+    const amt = parseFloat(withdrawAmount);
     setBusy(true);
     setFeedback(null);
     try {
+      const payload: Record<string, unknown> = {
+        method: withdrawMethod,
+        mode: 'sandbox',
+        amount: amt,
+        idempotencyKey: withdrawIdemKey,
+      };
+      if (withdrawMethod === 'usdt_trc20') {
+        if (savedUsdtWallet && !editingUsdt && !usdtAddress.trim()) {
+          payload.usdtWalletId = savedUsdtWallet.id;
+        } else {
+          payload.walletAddress = usdtAddress.trim();
+          payload.confirmWalletAddress = usdtConfirmAddress.trim();
+        }
+      } else {
+        payload.bankAccountId = selectedBankId;
+      }
+
       const res = await apiFetch('/api/wallet/withdrawals', {
         method: 'POST',
-        body: JSON.stringify({
-          bankAccountId: selectedBankId,
-          amount: amt,
-          idempotencyKey: withdrawIdemKey,
-        }),
+        body: JSON.stringify(payload),
       });
+      setConfirmWithdrawOpen(false);
+      setEditingUsdt(false);
+      setUsdtAddress('');
+      setUsdtConfirmAddress('');
       setWithdrawIdemKey(createIdempotencyKey('wd'));
       setFeedback({ type: 'success', text: res.message });
       await Promise.all([refreshAccount(), loadWalletData()]);
     } catch (err: any) {
+      setConfirmWithdrawOpen(false);
       setFeedback({ type: 'error', text: translateError(language, err?.message) });
     } finally {
       setBusy(false);
@@ -957,104 +1050,262 @@ export function WalletFinanceViews({
       )}
 
       {/* SUBTAB 3: WITHDRAWAL */}
-      {subTab === 'withdraw' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-4">
-            <h3 className="text-sm font-display font-bold text-slate-900">
-              {t(language, 'withdraw_title')}
-            </h3>
+      {subTab === 'withdraw' && (() => {
+        const selectedBank = bankList.find((b) => b.id === selectedBankId);
+        const cRule = selectedBank ? withdrawalRail.countryConfigs?.[selectedBank.countryCode] : undefined;
+        const activeFeePercent =
+          withdrawMethod === 'usdt_trc20' ? 0 : cRule ? cRule.feePercent : withdrawalRail.feePercent;
+        const activeFlatFee =
+          withdrawMethod === 'usdt_trc20' ? 1 : cRule ? cRule.flatFee : withdrawalRail.flatFee;
+        const amt = parseFloat(withdrawAmount) || 0;
+        const fee = amt > 0 ? Math.max(0, Number(((amt * activeFeePercent) / 100 + activeFlatFee).toFixed(2))) : 0;
+        const net = Math.max(0, Number((amt - fee).toFixed(2)));
+        const destCurrency =
+          withdrawMethod === 'usdt_trc20' ? 'USDT' : selectedBank?.currency || cRule?.currency || currency;
+        const destSummary =
+          withdrawMethod === 'usdt_trc20'
+            ? savedUsdtWallet && !editingUsdt && !usdtAddress.trim()
+              ? `TRON (TRC20) · ${savedUsdtWallet.walletAddressMasked}`
+              : usdtAddress.trim()
+                ? `TRON (TRC20) · ${usdtAddress.trim().slice(0, 6)}...${usdtAddress.trim().slice(-4)}`
+                : 'Not set'
+            : selectedBank
+              ? `${selectedBank.bankName} (${selectedBank.accountNumberMasked})`
+              : 'Not selected';
 
-            {!withdrawalConfigured && (
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-bold text-slate-900">Withdrawal Payout Rail: Not configured</div>
-                  <p className="mt-0.5">
-                    Withdrawal requests are disabled until a payout rail is configured by the platform administrator in Admin Panel → Platform Settings.
-                  </p>
-                </div>
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  {t(language, 'withdraw_title')}
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
+                  Sandbox Test Mode
+                </span>
               </div>
-            )}
 
-            {bankList.length === 0 ? (
-              <div className="p-4 rounded-2xl bg-orange-50 border border-orange-100 text-xs text-slate-700 space-y-2.5">
-                <p>{t(language, 'withdraw_bind_bank_first')}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSubTab('banks');
-                    setShowBankForm(true);
-                  }}
-                  className="px-4 h-10 rounded-full wingo-gradient text-white font-semibold"
-                >
-                  {t(language, 'withdraw_add_bank_btn')}
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleRequestWithdrawal} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-2">
-                    {t(language, 'withdraw_dest_bank')}
-                  </label>
-                  <div className="space-y-2">
-                    {bankList.map((b) => {
-                      const cRule = withdrawalRail.countryConfigs?.[b.countryCode];
-                      const countryListed =
-                        !withdrawalRail.supportedCountries ||
-                        withdrawalRail.supportedCountries.length === 0 ||
-                        withdrawalRail.supportedCountries.includes(b.countryCode);
-                      const isCountrySupported =
-                        withdrawalConfigured && countryListed && (cRule ? cRule.enabled : true);
-                      return (
-                        <label
-                          key={b.id}
-                          className={`flex items-center justify-between gap-2 p-3.5 rounded-2xl border cursor-pointer transition-colors ${
-                            selectedBankId === b.id
-                              ? 'border-[#F54E2E] bg-orange-50/50'
-                              : 'border-slate-200 hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <input
-                              type="radio"
-                              name="bankAccount"
-                              checked={selectedBankId === b.id}
-                              onChange={() => {
-                                setSelectedBankId(b.id);
-                                setWithdrawIdemKey(createIdempotencyKey('wd'));
-                              }}
-                              className="accent-[#F54E2E] shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                                <span>
-                                  {b.bankName} ({getLocalizedCountryName(b.countryCode, language)} · {b.countryCode})
-                                </span>
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                    isCountrySupported
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : 'bg-slate-100 text-slate-500'
-                                  }`}
-                                >
-                                  {!withdrawalConfigured
-                                    ? 'Rail Pending'
-                                    : isCountrySupported
-                                      ? `Supported (${cRule?.currency || currency})`
-                                      : 'Unavailable'}
-                                </span>
-                              </div>
-                              <div className="text-xs text-slate-500 font-mono-num truncate" dir="ltr">
-                                {b.recipientName} · {b.accountNumberMasked} · {b.routingCodeLabel}:{' '}
-                                {b.routingCodeValue}
-                              </div>
-                            </div>
-                          </div>
-                        </label>
-                      );
-                    })}
+              {!withdrawalConfigured && (
+                <div className="rounded-2xl bg-orange-50/70 border border-orange-200 p-3.5 text-xs text-slate-700 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-[#F54E2E] shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold text-slate-900">
+                      Real-Money Payouts: Disabled (Sandbox Mode Active)
+                    </div>
+                    <p className="mt-0.5 text-slate-600">
+                      Real-money withdrawal execution remains disabled until an authorized payout provider and compliance checks are verified. You may test USDT (TRC20) and Bank Transfer requests using virtual sandbox balances.
+                    </p>
                   </div>
                 </div>
+              )}
+
+              {/* Independent Withdrawal Method Selector */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">
+                  Select Withdrawal Method
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWithdrawMethod('usdt_trc20');
+                      setWithdrawIdemKey(createIdempotencyKey('wd'));
+                      setFeedback(null);
+                    }}
+                    className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                      withdrawMethod === 'usdt_trc20'
+                        ? 'border-[#F54E2E] bg-orange-50/70 shadow-xs'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold text-xs text-slate-900">
+                      <Coins className="w-4 h-4 text-[#F54E2E] shrink-0" />
+                      <span>USDT (TRC20)</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1">TRON Network · No bank required</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWithdrawMethod('bank_transfer');
+                      setWithdrawIdemKey(createIdempotencyKey('wd'));
+                      setFeedback(null);
+                    }}
+                    className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                      withdrawMethod === 'bank_transfer'
+                        ? 'border-[#F54E2E] bg-orange-50/70 shadow-xs'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold text-xs text-slate-900">
+                      <Building2 className="w-4 h-4 text-[#F54E2E] shrink-0" />
+                      <span>Bank Transfer</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1">Encrypted Bank · No USDT required</div>
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleOpenWithdrawConfirm} className="space-y-4">
+                {withdrawMethod === 'usdt_trc20' ? (
+                  <div className="rounded-2xl border border-orange-100 bg-orange-50/35 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-900">
+                        USDT (TRC20) Wallet Information
+                      </div>
+                      {savedUsdtWallet && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingUsdt((v) => !v)}
+                          className="text-xs font-semibold text-[#F54E2E] hover:underline"
+                        >
+                          {editingUsdt ? 'Cancel Edit' : 'Update Wallet'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-400">Cryptocurrency</div>
+                        <div className="font-bold text-slate-900 mt-0.5">USDT</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-400">Network</div>
+                        <div className="font-bold text-slate-900 mt-0.5">TRON (TRC20)</div>
+                      </div>
+                    </div>
+
+                    {savedUsdtWallet && !editingUsdt ? (
+                      <div className="p-3 rounded-xl bg-white border border-emerald-200 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-500">Saved Recipient Wallet Address</div>
+                          <div className="text-xs font-mono-num font-bold text-slate-900 mt-0.5" dir="ltr">
+                            {savedUsdtWallet.walletAddressMasked}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold uppercase shrink-0">
+                          {savedUsdtWallet.verificationStatus || 'verified'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Recipient Wallet Address (TRON TRC20)
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={usdtAddress}
+                            onChange={(e) => setUsdtAddress(e.target.value)}
+                            placeholder="T... (34-character TRON address)"
+                            className="w-full h-11 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-mono-num text-slate-900 focus:outline-none focus:border-[#F54E2E]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Confirm Wallet Address
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={usdtConfirmAddress}
+                            onChange={(e) => setUsdtConfirmAddress(e.target.value)}
+                            placeholder="Re-enter TRON TRC20 wallet address"
+                            className="w-full h-11 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-mono-num text-slate-900 focus:outline-none focus:border-[#F54E2E]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-slate-500">
+                            Never share private keys or recovery phrases.
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleSaveUsdtWallet()}
+                            className="h-9 px-4 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                          >
+                            Save Withdrawal Information
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        {t(language, 'withdraw_dest_bank')}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSubTab('banks');
+                          setShowBankForm(true);
+                        }}
+                        className="text-xs font-semibold text-[#F54E2E] hover:underline"
+                      >
+                        Manage Bank Accounts
+                      </button>
+                    </div>
+                    {bankList.length === 0 ? (
+                      <div className="p-4 rounded-2xl bg-orange-50 border border-orange-100 text-xs text-slate-700 space-y-2.5">
+                        <p>{t(language, 'withdraw_bind_bank_first')}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubTab('banks');
+                            setShowBankForm(true);
+                          }}
+                          className="px-4 h-10 rounded-full wingo-gradient text-white font-semibold"
+                        >
+                          {t(language, 'withdraw_add_bank_btn')}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {bankList.map((b) => (
+                          <label
+                            key={b.id}
+                            className={`flex items-center justify-between gap-2 p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                              selectedBankId === b.id
+                                ? 'border-[#F54E2E] bg-orange-50/50'
+                                : 'border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <input
+                                type="radio"
+                                name="bankAccount"
+                                checked={selectedBankId === b.id}
+                                onChange={() => {
+                                  setSelectedBankId(b.id);
+                                  setWithdrawIdemKey(createIdempotencyKey('wd'));
+                                }}
+                                className="accent-[#F54E2E] shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                  <span>
+                                    {b.bankName} ({getLocalizedCountryName(b.countryCode, language)} · {b.countryCode})
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                                    {b.currency || 'USD'}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-slate-500 font-mono-num truncate" dir="ltr">
+                                  {b.recipientName} · {b.accountNumberMasked} · {b.routingCodeLabel}:{' '}
+                                  {b.routingCodeValue}
+                                </div>
+                              </div>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <div className="grid grid-cols-3 gap-2 mb-3 text-[11px]">
@@ -1085,7 +1336,7 @@ export function WalletFinanceViews({
                   <input
                     type="number"
                     dir="ltr"
-                    min={withdrawalRail.minAmount}
+                    min={withdrawMethod === 'usdt_trc20' ? 2 : 1}
                     max={Math.min(withdrawalRail.maxAmount, Math.max(0, parseFloat(wallet.availableBalance)))}
                     step="0.01"
                     value={withdrawAmount}
@@ -1094,44 +1345,28 @@ export function WalletFinanceViews({
                       setWithdrawIdemKey(createIdempotencyKey('wd'));
                     }}
                     required
-                    disabled={!withdrawalConfigured}
-                    className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-200 text-base font-mono-num font-bold text-slate-900 focus:outline-none focus:border-orange-500 disabled:opacity-50"
+                    className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-200 text-base font-mono-num font-bold text-slate-900 focus:outline-none focus:border-orange-500"
                   />
-                  {(() => {
-                    const selectedBank = bankList.find((b) => b.id === selectedBankId);
-                    const cRule = selectedBank ? withdrawalRail.countryConfigs?.[selectedBank.countryCode] : undefined;
-                    const activeFeePercent = cRule ? cRule.feePercent : withdrawalRail.feePercent;
-                    const activeFlatFee = cRule ? cRule.flatFee : withdrawalRail.flatFee;
-                    const activeMin = cRule ? cRule.minAmount : withdrawalRail.minAmount;
-                    const activeMax = cRule ? cRule.maxAmount : withdrawalRail.maxAmount;
-                    const amt = parseFloat(withdrawAmount) || 0;
-                    const fee = Math.max(0, (amt * activeFeePercent) / 100 + activeFlatFee);
-                    const net = Math.max(0, amt - fee);
-                    return (
-                      <div className="mt-2 p-3 rounded-xl bg-orange-50/60 border border-orange-100 text-xs space-y-1">
-                        <div className="flex justify-between text-slate-600">
-                          <span>Destination Limits ({cRule?.currency || currency})</span>
-                          <span className="font-mono-num">
-                            {formatCurrency(activeMin, currency, language)} – {formatCurrency(activeMax, currency, language)}
-                          </span>
-                        </div>
-                        {cRule?.exchangeRateNote && (
-                          <div className="flex justify-between text-slate-600">
-                            <span>FX / Payout Note</span>
-                            <span>{cRule.exchangeRateNote}</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between text-slate-600">
-                          <span>Withdrawal Fee</span>
-                          <span className="font-mono-num font-semibold">{formatCurrency(fee, currency, language)}</span>
-                        </div>
-                        <div className="flex justify-between text-slate-900 font-bold">
-                          <span>Final Payout Amount</span>
-                          <span className="font-mono-num text-[#F54E2E]">{formatCurrency(net, currency, language)}</span>
-                        </div>
-                      </div>
-                    );
-                  })()}
+                  <div className="mt-2 p-3 rounded-xl bg-orange-50/60 border border-orange-100 text-xs space-y-1">
+                    <div className="flex justify-between text-slate-600">
+                      <span>Selected Method</span>
+                      <span className="font-semibold text-slate-900">
+                        {withdrawMethod === 'usdt_trc20' ? 'USDT (TRC20)' : 'Bank Transfer'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Selected Destination</span>
+                      <span className="font-mono-num text-slate-900" dir="ltr">{destSummary}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Applicable Fee ({destCurrency})</span>
+                      <span className="font-mono-num font-semibold">{formatCurrency(fee, currency, language)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-900 font-bold">
+                      <span>Estimated Receiving Amount</span>
+                      <span className="font-mono-num text-[#F54E2E]">{formatCurrency(net, currency, language)}</span>
+                    </div>
+                  </div>
                 </div>
 
                 <p className="text-xs text-slate-500">
@@ -1140,73 +1375,165 @@ export function WalletFinanceViews({
 
                 <button
                   type="submit"
-                  disabled={busy || !withdrawalConfigured}
+                  disabled={busy}
                   className="w-full h-12 rounded-full wingo-gradient text-white font-bold text-sm disabled:opacity-50"
                 >
-                  {!withdrawalConfigured
-                    ? 'Not configured'
-                    : busy
-                      ? t(language, 'withdraw_submitting')
-                      : t(language, 'withdraw_submit_btn')}
+                  {busy ? t(language, 'withdraw_submitting') : 'Review & Confirm Withdrawal'}
                 </button>
               </form>
-            )}
-          </div>
-
-          <div className="lg:col-span-6 bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="text-sm font-display font-bold text-slate-900">
-                {t(language, 'withdraw_history_title')}
-              </h3>
-              <ArrowUpRight className="w-4 h-4 text-[#F54E2E]" />
             </div>
-            <div className="divide-y divide-slate-100 max-h-[480px] overflow-y-auto">
-              {withdrawalHistory.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-400">
-                  {t(language, 'withdraw_no_history')}
-                </div>
-              ) : (
-                withdrawalHistory.map((wd) => (
-                  <div key={wd.orderRef} className="p-4 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-mono-num font-bold text-slate-900" dir="ltr">
-                        {wd.orderRef}
-                      </div>
-                      <div className="text-slate-500 mt-0.5">
-                        {wd.bankName} ({wd.accountNumberMasked})
-                      </div>
-                      {wd.payoutReference && (
-                        <div className="text-[11px] font-mono-num text-emerald-700 mt-0.5">
-                          {t(language, 'withdraw_payout_ref')}: <span dir="ltr">{wd.payoutReference}</span>
+
+            <div className="lg:col-span-6 bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
+              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  {t(language, 'withdraw_history_title')}
+                </h3>
+                <ArrowUpRight className="w-4 h-4 text-[#F54E2E]" />
+              </div>
+              <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
+                {withdrawalHistory.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-400">
+                    {t(language, 'withdraw_no_history')}
+                  </div>
+                ) : (
+                  withdrawalHistory.map((wd) => (
+                    <div key={wd.orderRef} className="p-4 flex items-start justify-between gap-3 text-xs">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono-num font-bold text-slate-900" dir="ltr">
+                            {wd.orderRef}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-orange-50 text-[#D92D20] text-[10px] font-bold">
+                            {wd.method === 'usdt_trc20' ? 'USDT (TRC20)' : 'Bank Transfer'}
+                          </span>
+                          {wd.isSandbox && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-semibold">
+                              Sandbox
+                            </span>
+                          )}
                         </div>
-                      )}
-                      {wd.reviewNote && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">{wd.reviewNote}</div>
-                      )}
+                        <div className="text-slate-600 font-mono-num truncate" dir="ltr">
+                          {wd.destinationMasked ||
+                            (wd.method === 'usdt_trc20'
+                              ? `TRON (TRC20) · ${wd.walletAddressMasked || '****'}`
+                              : `${wd.bankName || 'Bank'} (${wd.accountNumberMasked || '****'})`)}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {formatLocaleDateTime(wd.createdAt, language)}
+                        </div>
+                        {wd.payoutReference && (
+                          <div className="text-[11px] font-mono-num text-emerald-700">
+                            {t(language, 'withdraw_payout_ref')}: <span dir="ltr">{wd.payoutReference}</span>
+                          </div>
+                        )}
+                        {(wd.rejectionReason || wd.reviewNote) && (
+                          <div
+                            className={`text-[11px] ${
+                              ['rejected', 'failed'].includes(wd.status) ? 'text-red-600 font-medium' : 'text-slate-400'
+                            }`}
+                          >
+                            {wd.rejectionReason || wd.reviewNote}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-end shrink-0">
+                        <div className="font-mono-num font-bold text-sm text-slate-900">
+                          {formatCurrency(wd.amount, currency, language)}
+                        </div>
+                        {Number(wd.netAmount || 0) > 0 && (
+                          <div className="text-[10px] text-slate-400 font-mono-num">
+                            Net: {formatCurrency(wd.netAmount, currency, language)}
+                          </div>
+                        )}
+                        <div
+                          className={`text-[11px] font-bold uppercase mt-1 ${
+                            wd.status === 'completed'
+                              ? 'text-emerald-600'
+                              : ['rejected', 'failed'].includes(wd.status)
+                                ? 'text-red-500'
+                                : wd.status === 'processing'
+                                  ? 'text-indigo-600'
+                                  : wd.status === 'approved'
+                                    ? 'text-blue-600'
+                                    : 'text-amber-600'
+                          }`}
+                        >
+                          {translateStatus(language, wd.status)}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-end shrink-0">
-                      <div className="font-mono-num font-bold text-sm text-slate-900">
-                        {formatCurrency(wd.amount, currency, language)}
-                      </div>
-                      <div
-                        className={`text-[11px] font-bold uppercase ${
-                          wd.status === 'completed'
-                            ? 'text-emerald-600'
-                            : wd.status === 'rejected'
-                              ? 'text-red-500'
-                              : 'text-amber-600'
-                        }`}
-                      >
-                        {translateStatus(language, wd.status)}
-                      </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {confirmWithdrawOpen && (
+              <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+                <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-orange-100">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-base font-display font-bold text-slate-900">
+                      Confirm Sandbox Withdrawal
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold">
+                      Sandbox
+                    </span>
+                  </div>
+                  <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4 space-y-2 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Withdrawal Method</span>
+                      <span className="font-bold text-slate-900">
+                        {withdrawMethod === 'usdt_trc20' ? 'USDT (TRC20)' : 'Bank Transfer'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Destination</span>
+                      <span className="font-mono-num font-semibold text-slate-900 text-right" dir="ltr">
+                        {destSummary}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Requested Amount</span>
+                      <span className="font-mono-num font-bold text-slate-900">
+                        {formatCurrency(amt, currency, language)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Applicable Fee</span>
+                      <span className="font-mono-num text-slate-700">
+                        {formatCurrency(fee, currency, language)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-sm">
+                      <span className="text-slate-900">Estimated Receiving</span>
+                      <span className="font-mono-num text-[#F54E2E]">
+                        {formatCurrency(net, currency, language)}
+                      </span>
                     </div>
                   </div>
-                ))
-              )}
-            </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmWithdrawOpen(false)}
+                      className="h-10 px-4 rounded-full border border-slate-200 text-xs font-semibold text-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleConfirmWithdrawal}
+                      className="h-10 px-5 rounded-full wingo-gradient text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      {busy ? 'Submitting...' : 'Confirm & Submit'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SUBTAB 4: BANK ACCOUNTS (Country-specific & Encrypted, modeled on Screenshot #6) */}
       {subTab === 'banks' && (
@@ -1267,7 +1594,7 @@ export function WalletFinanceViews({
                           {b.recipientName} · {b.accountNumberMasked}
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono-num" dir="ltr">
-                          {b.routingCodeLabel}: {b.routingCodeValue} · {b.phoneNumber}
+                          {b.routingCodeLabel}: {b.routingCodeValue} · {b.currency || 'USD'} · {b.phoneNumber}
                         </div>
                       </div>
                     </div>
@@ -1290,6 +1617,8 @@ export function WalletFinanceViews({
                           setRecipientName(b.recipientName || '');
                           setAccountNumber('');
                           setRoutingValue(b.routingCodeValue || '');
+                          setBankCurrency(b.currency || 'USD');
+                          setBankAdditionalInfo(b.additionalInfo || '');
                           setBankPhone(b.phoneNumber || '');
                           setShowBankForm(true);
                         }}
@@ -1413,6 +1742,40 @@ export function WalletFinanceViews({
                     placeholder={countryProfile.routingPlaceholder}
                     required={countryProfile.routingRequired}
                     className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono-num uppercase text-slate-900 focus:outline-none focus:border-orange-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                    Currency
+                  </label>
+                  <select
+                    value={bankCurrency}
+                    onChange={(e) => setBankCurrency(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-900 focus:outline-none focus:border-orange-500"
+                  >
+                    {['USD', 'KHR', 'THB', 'VND', 'INR', 'MYR', 'IDR', 'SGD', 'EUR', 'GBP', 'AUD', 'CAD'].map(
+                      (cur) => (
+                        <option key={cur} value={cur}>
+                          {cur}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                    Additional Bank Info (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={bankAdditionalInfo}
+                    onChange={(e) => setBankAdditionalInfo(e.target.value)}
+                    placeholder="Branch name or intermediary note (if required)"
+                    maxLength={240}
+                    className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-orange-500"
                   />
                 </div>
               </div>
