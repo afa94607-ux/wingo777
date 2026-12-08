@@ -1077,24 +1077,10 @@ export function WalletFinanceViews({
 
         return (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-sm font-display font-bold text-slate-900">
-                  {t(language, 'withdraw_title')}
-                </h3>
-                {!withdrawalConfigured && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
-                    {wdUi.sandboxModeBadge}
-                  </span>
-                )}
-              </div>
-
-              {!withdrawalConfigured && (
-                <p className="text-xs font-medium text-amber-800 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span>{wdUi.sandboxCompactNotice}</span>
-                </p>
-              )}
+            <div className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-3.5">
+              <h3 className="text-sm font-display font-bold text-slate-900">
+                {t(language, 'withdraw_title')}
+              </h3>
 
               {/* Independent Withdrawal Method Selector */}
               <div>
@@ -1481,6 +1467,12 @@ export function WalletFinanceViews({
                       {wdUi.sandboxModeBadge}
                     </span>
                   </div>
+                  {!withdrawalConfigured && (
+                    <p className="text-xs font-medium text-amber-800 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>{wdUi.sandboxCompactNotice}</span>
+                    </p>
+                  )}
                   <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4 space-y-2 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-500">{wdUi.selectedMethodLabel}</span>
