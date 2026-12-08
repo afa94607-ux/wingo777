@@ -24,6 +24,7 @@ import { formatLocaleDateTime, t, translateError, translateStatus } from '../lib
 import { RegionCountrySelect } from './CountrySelect';
 import { getCountryBankProfile, validateClientBankInput } from '../lib/bankProfiles';
 import { getLocalizedCountryName, RESTRICTED_COUNTRY_CODES } from '../lib/countries';
+import { getWithdrawalUi } from '../lib/withdrawalI18n';
 
 type FinanceSubTab = 'overview' | 'deposit' | 'withdraw' | 'banks';
 
@@ -102,6 +103,7 @@ export function WalletFinanceViews({
   const [withdrawAmount, setWithdrawAmount] = useState('100');
   const [withdrawIdemKey, setWithdrawIdemKey] = useState(() => createIdempotencyKey('wd'));
   const [confirmWithdrawOpen, setConfirmWithdrawOpen] = useState(false);
+  const [sandboxInfoOpen, setSandboxInfoOpen] = useState(false);
   const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
 
   const [busy, setBusy] = useState(false);
@@ -218,6 +220,7 @@ export function WalletFinanceViews({
   }
 
   const currency = wallet.currency || 'USD';
+  const wdUi = getWithdrawalUi(language);
   const activeChannel = channels.find((c) => c.code === selectedChannelCode) || channels[0];
   const countryProfile = getCountryBankProfile(bankCountry || 'KH');
 
@@ -358,11 +361,11 @@ export function WalletFinanceViews({
     const addr = usdtAddress.trim();
     const confirmAddr = usdtConfirmAddress.trim();
     if (!addr || !confirmAddr) {
-      setFeedback({ type: 'error', text: 'Please enter and confirm your TRON (TRC20) wallet address.' });
+      setFeedback({ type: 'error', text: wdUi.errEnterConfirmAddress });
       return;
     }
     if (addr !== confirmAddr) {
-      setFeedback({ type: 'error', text: 'Wallet address and confirmation address do not match.' });
+      setFeedback({ type: 'error', text: wdUi.errAddressMismatch });
       return;
     }
     setBusy(true);
@@ -381,7 +384,7 @@ export function WalletFinanceViews({
       setEditingUsdt(false);
       setUsdtAddress('');
       setUsdtConfirmAddress('');
-      setFeedback({ type: 'success', text: 'USDT (TRC20) withdrawal wallet saved securely.' });
+      setFeedback({ type: 'success', text: wdUi.usdtSavedSuccess });
     } catch (err: any) {
       setFeedback({ type: 'error', text: translateError(language, err?.message) });
     } finally {
@@ -395,24 +398,24 @@ export function WalletFinanceViews({
     const amt = parseFloat(withdrawAmount);
     const avail = parseFloat(wallet.availableBalance);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setFeedback({ type: 'error', text: 'Please enter a valid positive withdrawal amount.' });
+      setFeedback({ type: 'error', text: wdUi.errPositiveAmount });
       return;
     }
     if (amt > avail) {
-      setFeedback({ type: 'error', text: 'Insufficient available balance for withdrawal.' });
+      setFeedback({ type: 'error', text: wdUi.errInsufficientBalance });
       return;
     }
     if (withdrawMethod === 'usdt_trc20') {
       if (!savedUsdtWallet && !usdtAddress.trim()) {
-        setFeedback({ type: 'error', text: 'Please enter and save a valid USDT (TRC20) wallet address.' });
+        setFeedback({ type: 'error', text: wdUi.errSaveUsdtFirst });
         return;
       }
       if (usdtAddress.trim() && usdtAddress.trim() !== usdtConfirmAddress.trim()) {
-        setFeedback({ type: 'error', text: 'Wallet address and confirmation address do not match.' });
+        setFeedback({ type: 'error', text: wdUi.errAddressMismatch });
         return;
       }
       if (amt < 2) {
-        setFeedback({ type: 'error', text: 'Minimum USDT (TRC20) sandbox withdrawal amount is 2.00.' });
+        setFeedback({ type: 'error', text: wdUi.errMinUsdtAmount });
         return;
       }
     } else {
@@ -423,7 +426,7 @@ export function WalletFinanceViews({
       if (amt < 1 || amt > withdrawalRail.maxAmount) {
         setFeedback({
           type: 'error',
-          text: `Withdrawal amount must be between ${formatCurrency(1, currency, language)} and ${formatCurrency(withdrawalRail.maxAmount, currency, language)}.`,
+          text: `${wdUi.errBankAmountRange} (${formatCurrency(1, currency, language)} – ${formatCurrency(withdrawalRail.maxAmount, currency, language)})`,
         });
         return;
       }
@@ -1071,7 +1074,7 @@ export function WalletFinanceViews({
                 : 'Not set'
             : selectedBank
               ? `${selectedBank.bankName} (${selectedBank.accountNumberMasked})`
-              : 'Not selected';
+              : wdUi.notSelectedLabel;
 
         return (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -1081,28 +1084,37 @@ export function WalletFinanceViews({
                   {t(language, 'withdraw_title')}
                 </h3>
                 <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
-                  Sandbox Test Mode
+                  {wdUi.sandboxModeBadge}
                 </span>
               </div>
 
               {!withdrawalConfigured && (
-                <div className="rounded-2xl bg-orange-50/70 border border-orange-200 p-3.5 text-xs text-slate-700 flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-[#F54E2E] shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold text-slate-900">
-                      Real-Money Payouts: Disabled (Sandbox Mode Active)
+                <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2 text-xs text-amber-950">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span className="font-semibold truncate">{wdUi.sandboxCompactNotice}</span>
                     </div>
-                    <p className="mt-0.5 text-slate-600">
-                      Real-money withdrawal execution remains disabled until an authorized payout provider and compliance checks are verified. You may test USDT (TRC20) and Bank Transfer requests using virtual sandbox balances.
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSandboxInfoOpen((v) => !v)}
+                      className="text-[11px] font-bold text-[#D92D20] hover:underline shrink-0"
+                    >
+                      {sandboxInfoOpen ? wdUi.sandboxHideDetails : wdUi.sandboxLearnMore}
+                    </button>
                   </div>
+                  {sandboxInfoOpen && (
+                    <p className="mt-1.5 text-[11px] text-amber-900/90 leading-relaxed border-t border-amber-200/70 pt-1.5">
+                      {wdUi.sandboxExpandedText}
+                    </p>
+                  )}
                 </div>
               )}
 
               {/* Independent Withdrawal Method Selector */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-2">
-                  Select Withdrawal Method
+                  {wdUi.selectMethodLabel}
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -1120,9 +1132,9 @@ export function WalletFinanceViews({
                   >
                     <div className="flex items-center gap-2 font-bold text-xs text-slate-900">
                       <Coins className="w-4 h-4 text-[#F54E2E] shrink-0" />
-                      <span>USDT (TRC20)</span>
+                      <span>{wdUi.methodUsdtTitle}</span>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-1">TRON Network · No bank required</div>
+                    <div className="text-[11px] text-slate-500 mt-1">{wdUi.methodUsdtDesc}</div>
                   </button>
 
                   <button
@@ -1140,9 +1152,9 @@ export function WalletFinanceViews({
                   >
                     <div className="flex items-center gap-2 font-bold text-xs text-slate-900">
                       <Building2 className="w-4 h-4 text-[#F54E2E] shrink-0" />
-                      <span>Bank Transfer</span>
+                      <span>{wdUi.methodBankTitle}</span>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-1">Encrypted Bank · No USDT required</div>
+                    <div className="text-[11px] text-slate-500 mt-1">{wdUi.methodBankDesc}</div>
                   </button>
                 </div>
               </div>
@@ -1152,7 +1164,7 @@ export function WalletFinanceViews({
                   <div className="rounded-2xl border border-orange-100 bg-orange-50/35 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-xs font-bold text-slate-900">
-                        USDT (TRC20) Wallet Information
+                        {wdUi.usdtInfoTitle}
                       </div>
                       {savedUsdtWallet && (
                         <button
@@ -1160,18 +1172,22 @@ export function WalletFinanceViews({
                           onClick={() => setEditingUsdt((v) => !v)}
                           className="text-xs font-semibold text-[#F54E2E] hover:underline"
                         >
-                          {editingUsdt ? 'Cancel Edit' : 'Update Wallet'}
+                          {editingUsdt ? wdUi.cancelEditBtn : wdUi.updateWalletBtn}
                         </button>
                       )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5 text-xs">
                       <div className="p-2.5 rounded-xl bg-white border border-slate-200">
-                        <div className="text-[10px] uppercase tracking-wide text-slate-400">Cryptocurrency</div>
+                        <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                          {wdUi.cryptocurrencyLabel}
+                        </div>
                         <div className="font-bold text-slate-900 mt-0.5">USDT</div>
                       </div>
                       <div className="p-2.5 rounded-xl bg-white border border-slate-200">
-                        <div className="text-[10px] uppercase tracking-wide text-slate-400">Network</div>
+                        <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                          {wdUi.networkLabel}
+                        </div>
                         <div className="font-bold text-slate-900 mt-0.5">TRON (TRC20)</div>
                       </div>
                     </div>
@@ -1179,46 +1195,46 @@ export function WalletFinanceViews({
                     {savedUsdtWallet && !editingUsdt ? (
                       <div className="p-3 rounded-xl bg-white border border-emerald-200 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-[11px] text-slate-500">Saved Recipient Wallet Address</div>
+                          <div className="text-[11px] text-slate-500">{wdUi.savedWalletLabel}</div>
                           <div className="text-xs font-mono-num font-bold text-slate-900 mt-0.5" dir="ltr">
                             {savedUsdtWallet.walletAddressMasked}
                           </div>
                         </div>
                         <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold uppercase shrink-0">
-                          {savedUsdtWallet.verificationStatus || 'verified'}
+                          {translateStatus(language, savedUsdtWallet.verificationStatus || 'verified')}
                         </span>
                       </div>
                     ) : (
                       <div className="space-y-2.5">
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Recipient Wallet Address (TRON TRC20)
+                            {wdUi.recipientAddressLabel}
                           </label>
                           <input
                             type="text"
                             dir="ltr"
                             value={usdtAddress}
                             onChange={(e) => setUsdtAddress(e.target.value)}
-                            placeholder="T... (34-character TRON address)"
+                            placeholder={wdUi.recipientAddressPlaceholder}
                             className="w-full h-11 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-mono-num text-slate-900 focus:outline-none focus:border-[#F54E2E]"
                           />
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Confirm Wallet Address
+                            {wdUi.confirmAddressLabel}
                           </label>
                           <input
                             type="text"
                             dir="ltr"
                             value={usdtConfirmAddress}
                             onChange={(e) => setUsdtConfirmAddress(e.target.value)}
-                            placeholder="Re-enter TRON TRC20 wallet address"
+                            placeholder={wdUi.confirmAddressPlaceholder}
                             className="w-full h-11 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-mono-num text-slate-900 focus:outline-none focus:border-[#F54E2E]"
                           />
                         </div>
-                        <div className="flex items-center justify-between gap-2 pt-1">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
                           <span className="text-[11px] text-slate-500">
-                            Never share private keys or recovery phrases.
+                            {wdUi.neverShareKeysNote}
                           </span>
                           <button
                             type="button"
@@ -1226,7 +1242,7 @@ export function WalletFinanceViews({
                             onClick={() => handleSaveUsdtWallet()}
                             className="h-9 px-4 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
                           >
-                            Save Withdrawal Information
+                            {wdUi.saveWithdrawalInfoBtn}
                           </button>
                         </div>
                       </div>
@@ -1246,7 +1262,7 @@ export function WalletFinanceViews({
                         }}
                         className="text-xs font-semibold text-[#F54E2E] hover:underline"
                       >
-                        Manage Bank Accounts
+                        {wdUi.manageBankAccountsBtn}
                       </button>
                     </div>
                     {bankList.length === 0 ? (
@@ -1310,19 +1326,19 @@ export function WalletFinanceViews({
                 <div>
                   <div className="grid grid-cols-3 gap-2 mb-3 text-[11px]">
                     <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <div className="text-slate-500">Available</div>
+                      <div className="text-slate-500">{wdUi.availableBalanceLabel}</div>
                       <div className="font-mono-num font-bold text-slate-900 mt-0.5">
                         {formatCurrency(wallet.availableBalance, currency, language)}
                       </div>
                     </div>
                     <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <div className="text-slate-500">Reserved Wagers</div>
+                      <div className="text-slate-500">{wdUi.reservedWagersLabel}</div>
                       <div className="font-mono-num font-bold text-slate-900 mt-0.5">
                         {formatCurrency(wallet.reservedBalance, currency, language)}
                       </div>
                     </div>
                     <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <div className="text-slate-500">Pending Withdrawals</div>
+                      <div className="text-slate-500">{wdUi.pendingWithdrawalsLabel}</div>
                       <div className="font-mono-num font-bold text-amber-700 mt-0.5">
                         {formatCurrency(pendingWithdrawals, currency, language)}
                       </div>
@@ -1349,21 +1365,23 @@ export function WalletFinanceViews({
                   />
                   <div className="mt-2 p-3 rounded-xl bg-orange-50/60 border border-orange-100 text-xs space-y-1">
                     <div className="flex justify-between text-slate-600">
-                      <span>Selected Method</span>
+                      <span>{wdUi.selectedMethodLabel}</span>
                       <span className="font-semibold text-slate-900">
-                        {withdrawMethod === 'usdt_trc20' ? 'USDT (TRC20)' : 'Bank Transfer'}
+                        {withdrawMethod === 'usdt_trc20' ? wdUi.methodUsdtTitle : wdUi.methodBankTitle}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600 gap-2">
+                      <span>{wdUi.selectedDestLabel}</span>
+                      <span className="font-mono-num text-slate-900 truncate" dir="ltr">
+                        {destSummary === 'Not set' ? wdUi.notSetLabel : destSummary}
                       </span>
                     </div>
                     <div className="flex justify-between text-slate-600">
-                      <span>Selected Destination</span>
-                      <span className="font-mono-num text-slate-900" dir="ltr">{destSummary}</span>
-                    </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Applicable Fee ({destCurrency})</span>
+                      <span>{wdUi.applicableFeeLabel} ({destCurrency})</span>
                       <span className="font-mono-num font-semibold">{formatCurrency(fee, currency, language)}</span>
                     </div>
                     <div className="flex justify-between text-slate-900 font-bold">
-                      <span>Estimated Receiving Amount</span>
+                      <span>{wdUi.estimatedReceivingLabel}</span>
                       <span className="font-mono-num text-[#F54E2E]">{formatCurrency(net, currency, language)}</span>
                     </div>
                   </div>
@@ -1378,7 +1396,7 @@ export function WalletFinanceViews({
                   disabled={busy}
                   className="w-full h-12 rounded-full wingo-gradient text-white font-bold text-sm disabled:opacity-50"
                 >
-                  {busy ? t(language, 'withdraw_submitting') : 'Review & Confirm Withdrawal'}
+                  {busy ? t(language, 'withdraw_submitting') : wdUi.reviewConfirmBtn}
                 </button>
               </form>
             </div>
@@ -1404,11 +1422,11 @@ export function WalletFinanceViews({
                             {wd.orderRef}
                           </span>
                           <span className="px-2 py-0.5 rounded-full bg-orange-50 text-[#D92D20] text-[10px] font-bold">
-                            {wd.method === 'usdt_trc20' ? 'USDT (TRC20)' : 'Bank Transfer'}
+                            {wd.method === 'usdt_trc20' ? wdUi.methodUsdtTitle : wdUi.methodBankTitle}
                           </span>
                           {wd.isSandbox && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-semibold">
-                              Sandbox
+                              {wdUi.sandboxModeBadge}
                             </span>
                           )}
                         </div>
@@ -1442,7 +1460,7 @@ export function WalletFinanceViews({
                         </div>
                         {Number(wd.netAmount || 0) > 0 && (
                           <div className="text-[10px] text-slate-400 font-mono-num">
-                            Net: {formatCurrency(wd.netAmount, currency, language)}
+                            {wdUi.netLabel}: {formatCurrency(wd.netAmount, currency, language)}
                           </div>
                         )}
                         <div
@@ -1472,39 +1490,39 @@ export function WalletFinanceViews({
                 <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-orange-100">
                   <div className="flex items-center justify-between">
                     <h4 className="text-base font-display font-bold text-slate-900">
-                      Confirm Sandbox Withdrawal
+                      {wdUi.confirmModalTitle}
                     </h4>
                     <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold">
-                      Sandbox
+                      {wdUi.sandboxModeBadge}
                     </span>
                   </div>
                   <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4 space-y-2 text-xs">
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Withdrawal Method</span>
+                      <span className="text-slate-500">{wdUi.selectedMethodLabel}</span>
                       <span className="font-bold text-slate-900">
-                        {withdrawMethod === 'usdt_trc20' ? 'USDT (TRC20)' : 'Bank Transfer'}
+                        {withdrawMethod === 'usdt_trc20' ? wdUi.methodUsdtTitle : wdUi.methodBankTitle}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Destination</span>
+                      <span className="text-slate-500">{wdUi.selectedDestLabel}</span>
                       <span className="font-mono-num font-semibold text-slate-900 text-right" dir="ltr">
                         {destSummary}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Requested Amount</span>
+                      <span className="text-slate-500">{wdUi.requestedAmountLabel}</span>
                       <span className="font-mono-num font-bold text-slate-900">
                         {formatCurrency(amt, currency, language)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Applicable Fee</span>
+                      <span className="text-slate-500">{wdUi.applicableFeeLabel}</span>
                       <span className="font-mono-num text-slate-700">
                         {formatCurrency(fee, currency, language)}
                       </span>
                     </div>
                     <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-sm">
-                      <span className="text-slate-900">Estimated Receiving</span>
+                      <span className="text-slate-900">{wdUi.estimatedReceivingLabel}</span>
                       <span className="font-mono-num text-[#F54E2E]">
                         {formatCurrency(net, currency, language)}
                       </span>
@@ -1517,7 +1535,7 @@ export function WalletFinanceViews({
                       onClick={() => setConfirmWithdrawOpen(false)}
                       className="h-10 px-4 rounded-full border border-slate-200 text-xs font-semibold text-slate-700"
                     >
-                      Cancel
+                      {wdUi.cancelBtn}
                     </button>
                     <button
                       type="button"
@@ -1525,7 +1543,7 @@ export function WalletFinanceViews({
                       onClick={handleConfirmWithdrawal}
                       className="h-10 px-5 rounded-full wingo-gradient text-white text-xs font-bold disabled:opacity-50"
                     >
-                      {busy ? 'Submitting...' : 'Confirm & Submit'}
+                      {busy ? wdUi.submittingBtn : wdUi.confirmSubmitBtn}
                     </button>
                   </div>
                 </div>
@@ -1749,7 +1767,7 @@ export function WalletFinanceViews({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-800 mb-1.5">
-                    Currency
+                    {wdUi.currencyLabel}
                   </label>
                   <select
                     value={bankCurrency}
@@ -1767,13 +1785,13 @@ export function WalletFinanceViews({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-800 mb-1.5">
-                    Additional Bank Info (Optional)
+                    {wdUi.additionalBankInfoLabel}
                   </label>
                   <input
                     type="text"
                     value={bankAdditionalInfo}
                     onChange={(e) => setBankAdditionalInfo(e.target.value)}
-                    placeholder="Branch name or intermediary note (if required)"
+                    placeholder={wdUi.additionalBankInfoPlaceholder}
                     maxLength={240}
                     className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-orange-500"
                   />
