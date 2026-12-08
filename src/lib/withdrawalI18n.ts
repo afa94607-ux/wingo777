@@ -56,7 +56,7 @@ export interface WithdrawalUiStrings {
 
 const EN: WithdrawalUiStrings = {
   sandboxModeBadge: 'Sandbox Mode',
-  sandboxCompactNotice: 'Sandbox Mode: Real-money withdrawals are currently unavailable.',
+  sandboxCompactNotice: 'Sandbox Mode — Real-money withdrawals unavailable.',
   sandboxLearnMore: 'Learn more',
   sandboxHideDetails: 'Hide details',
   sandboxExpandedText:
@@ -111,7 +111,7 @@ const EN: WithdrawalUiStrings = {
 
 const KM: WithdrawalUiStrings = {
   sandboxModeBadge: 'មុខងារសាកល្បង',
-  sandboxCompactNotice: 'មុខងារសាកល្បង៖ ការដកប្រាក់ពិតប្រាកដមិនទាន់អាចប្រើបានទេ។',
+  sandboxCompactNotice: 'មុខងារសាកល្បង — ការដកប្រាក់ពិតប្រាកដមិនទាន់អាចប្រើបានទេ។',
   sandboxLearnMore: 'ស្វែងយល់បន្ថែម',
   sandboxHideDetails: 'លាក់ព័ត៌មានលម្អិត',
   sandboxExpandedText:
@@ -166,7 +166,7 @@ const KM: WithdrawalUiStrings = {
 
 const ZH_CN: WithdrawalUiStrings = {
   sandboxModeBadge: '沙盒模式',
-  sandboxCompactNotice: '沙盒模式：真钱提现当前暂不可用。',
+  sandboxCompactNotice: '沙盒模式 — 真钱提现暂不可用。',
   sandboxLearnMore: '了解更多',
   sandboxHideDetails: '收起详情',
   sandboxExpandedText:
@@ -222,7 +222,7 @@ const ZH_CN: WithdrawalUiStrings = {
 const ZH_TW: WithdrawalUiStrings = {
   ...ZH_CN,
   sandboxModeBadge: '沙盒模式',
-  sandboxCompactNotice: '沙盒模式：真錢提領目前暫時無法使用。',
+  sandboxCompactNotice: '沙盒模式 — 真錢提領暫時無法使用。',
   sandboxLearnMore: '了解更多',
   sandboxHideDetails: '收起詳情',
   selectMethodLabel: '選擇提領方式',

@@ -103,7 +103,6 @@ export function WalletFinanceViews({
   const [withdrawAmount, setWithdrawAmount] = useState('100');
   const [withdrawIdemKey, setWithdrawIdemKey] = useState(() => createIdempotencyKey('wd'));
   const [confirmWithdrawOpen, setConfirmWithdrawOpen] = useState(false);
-  const [sandboxInfoOpen, setSandboxInfoOpen] = useState(false);
   const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
 
   const [busy, setBusy] = useState(false);
@@ -1083,32 +1082,18 @@ export function WalletFinanceViews({
                 <h3 className="text-sm font-display font-bold text-slate-900">
                   {t(language, 'withdraw_title')}
                 </h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
-                  {wdUi.sandboxModeBadge}
-                </span>
+                {!withdrawalConfigured && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
+                    {wdUi.sandboxModeBadge}
+                  </span>
+                )}
               </div>
 
               {!withdrawalConfigured && (
-                <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2 text-xs text-amber-950">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                      <span className="font-semibold truncate">{wdUi.sandboxCompactNotice}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSandboxInfoOpen((v) => !v)}
-                      className="text-[11px] font-bold text-[#D92D20] hover:underline shrink-0"
-                    >
-                      {sandboxInfoOpen ? wdUi.sandboxHideDetails : wdUi.sandboxLearnMore}
-                    </button>
-                  </div>
-                  {sandboxInfoOpen && (
-                    <p className="mt-1.5 text-[11px] text-amber-900/90 leading-relaxed border-t border-amber-200/70 pt-1.5">
-                      {wdUi.sandboxExpandedText}
-                    </p>
-                  )}
-                </div>
+                <p className="text-xs font-medium text-amber-800 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>{wdUi.sandboxCompactNotice}</span>
+                </p>
               )}
 
               {/* Independent Withdrawal Method Selector */}
