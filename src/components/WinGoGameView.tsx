@@ -78,6 +78,8 @@ interface LiveGameState {
   currentRound: {
     id: number;
     periodId: string;
+    nextPeriodId?: string;
+    startingPeriodId?: string;
     status: 'open' | 'closed';
     startsAt: string;
     closesAt: string;
@@ -86,6 +88,13 @@ interface LiveGameState {
     cutoffRemainingSeconds: number;
     bettingOpen: boolean;
     serverSeedHash: string;
+  };
+  sequence?: {
+    mode: string;
+    startingPeriodId: string;
+    currentPeriodId: string;
+    nextPeriodId: string;
+    durationSeconds: number;
   };
   recentResults: {
     id: number;
@@ -589,6 +598,11 @@ export function WinGoGameView({
                 <div className="text-xs font-mono-num font-bold tracking-tight mt-2 text-white/95 truncate" dir="ltr">
                   {state?.currentRound.periodId || t(language, 'game_loading_round')}
                 </div>
+                {state?.currentRound.nextPeriodId && (
+                  <div className="text-[10px] font-mono-num text-white/80 truncate mt-0.5" dir="ltr">
+                    Next: {state.currentRound.nextPeriodId}
+                  </div>
+                )}
               </div>
             </div>
           </div>
