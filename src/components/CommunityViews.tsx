@@ -83,7 +83,9 @@ export function AgencyView({ onRequireLogin }: { onRequireLogin: () => void }) {
 
   const currency = wallet?.currency || 'USD';
   const inviteCode = data?.inviteCode || user.inviteCode;
-  const inviteLink = `${window.location.origin}/?invite=${inviteCode}`;
+  const isMaster1Network = Boolean(data?.isMaster1Network && data?.combinedInviteCode);
+  const shareCode = isMaster1Network ? data.combinedInviteCode : inviteCode;
+  const inviteLink = data?.combinedInviteLink || `${window.location.origin}/?invite=${shareCode}`;
 
   const copyText = (text: string, type: 'code' | 'link') => {
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -186,6 +188,23 @@ export function AgencyView({ onRequireLogin }: { onRequireLogin: () => void }) {
         )}
       </div>
 
+      {/* Master 1 Combined Invitation Summary (Master 1 network only) */}
+      {isMaster1Network && (
+        <div className="bg-white rounded-2xl p-4 border border-orange-200 shadow-xs space-y-2 text-xs">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <span className="px-2.5 py-0.5 rounded-full bg-orange-50 text-[#F54E2E] font-bold">
+              Master 1 · {data.originalMasterCode}
+            </span>
+            <span className="font-mono-num text-slate-600">
+              Code: <strong className="text-slate-900">{inviteCode}</strong>
+            </span>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono-num text-[11px] text-slate-800 break-all" dir="ltr">
+            {inviteLink}
+          </div>
+        </div>
+      )}
+
       {/* INVITATION LINK CTA & Action Rows */}
       <button
         type="button"
@@ -212,10 +231,10 @@ export function AgencyView({ onRequireLogin }: { onRequireLogin: () => void }) {
           </div>
           <button
             type="button"
-            onClick={() => copyText(inviteCode, 'code')}
+            onClick={() => copyText(shareCode, 'code')}
             className="inline-flex items-center gap-2 text-sm font-mono-num font-bold text-slate-600 hover:text-[#F54E2E] min-h-[40px] px-2"
           >
-            <span dir="ltr">{inviteCode}</span>
+            <span dir="ltr">{shareCode}</span>
             {copied === 'code' ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
           </button>
         </div>
