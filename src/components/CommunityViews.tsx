@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Share2,
   FileText,
+  ExternalLink,
 } from 'lucide-react';
 import { apiFetch, formatCurrency } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -529,8 +530,14 @@ export function SupportCenterView({ onRequireLogin }: { onRequireLogin: () => vo
   }, [loadTickets]);
 
   useEffect(() => {
-    if (selectedTicketId) loadTicketDetail(selectedTicketId);
-  }, [selectedTicketId, loadTicketDetail]);
+    if (!selectedTicketId) return;
+    loadTicketDetail(selectedTicketId);
+    const iv = setInterval(() => {
+      loadTicketDetail(selectedTicketId);
+      loadTickets();
+    }, 5000);
+    return () => clearInterval(iv);
+  }, [selectedTicketId, loadTicketDetail, loadTickets]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -618,6 +625,35 @@ export function SupportCenterView({ onRequireLogin }: { onRequireLogin: () => vo
           </p>
         </div>
       </div>
+
+      {/* Official Telegram Customer Support */}
+      <a
+        href="https://t.me/CSRWingo777"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-gradient-to-r from-sky-500 to-blue-600 p-5 text-white shadow-sm hover:opacity-95 transition"
+      >
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+            <Send className="w-5 h-5 text-white" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold uppercase tracking-wide text-sky-100">
+              Official Telegram Support
+            </div>
+            <div className="text-base font-display font-extrabold truncate">
+              @CSRWingo777
+            </div>
+            <div className="text-xs text-sky-100 truncate">
+              https://t.me/CSRWingo777
+            </div>
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1.5 px-4 h-10 rounded-full bg-white text-blue-700 text-xs font-bold shrink-0">
+          <span>Chat on Telegram</span>
+          <ExternalLink className="w-3.5 h-3.5" />
+        </span>
+      </a>
 
       {!user ? (
         <div className="bg-white rounded-3xl p-8 text-center border border-slate-100 shadow-sm space-y-3">
