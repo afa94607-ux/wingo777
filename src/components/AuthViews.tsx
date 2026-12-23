@@ -926,8 +926,8 @@ export function AuthScreen({
             </form>
           )}
 
-          {/* Customer Service Footer Link */}
-          <div className="mt-6 pt-5 border-t border-slate-100 flex items-center justify-center">
+          {/* Customer Service & Official Telegram Links */}
+          <div className="mt-6 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={onOpenSupport}
@@ -936,6 +936,14 @@ export function AuthScreen({
               <Headphones className="w-4 h-4 text-[#F54E2E]" />
               <span>{t(language, 'auth_customer_service')}</span>
             </button>
+            <a
+              href="https://t.me/CSRWingo777"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700 min-h-[44px] px-3"
+            >
+              <span>Telegram: @CSRWingo777</span>
+            </a>
           </div>
         </div>
       </div>
