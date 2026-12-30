@@ -3,6 +3,7 @@ import {
   RefreshCw,
   Clock,
   Volume2,
+  VolumeX,
   BookOpen,
   ShieldCheck,
   Search,
@@ -17,6 +18,7 @@ import {
   BarChart3,
   History,
   Ticket,
+  Loader2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -44,6 +46,12 @@ import {
 import { ColorDots, NumberBall } from './WinGoBrand';
 import { computeRoundTiming, createClockAnchor, type ServerClockAnchor } from '../lib/syncClock';
 import { BetResultPopupModal, type SettledRoundPopupData } from './BetResultPopupModal';
+import {
+  isSoundEnabled,
+  playBetResultSound,
+  setSoundEnabledPref,
+  unlockGameAudio,
+} from '../lib/soundEffects';
 
 interface LiveGameState {
   serverTimeMs: number;
@@ -152,6 +160,10 @@ export function WinGoGameView({
   const [manualUnitText, setManualUnitText] = useState('10');
   const [slipMultiplier, setSlipMultiplier] = useState(1);
   const [placingBet, setPlacingBet] = useState(false);
+  const placingBetRef = useRef(false);
+  const slipIdempotencyKeyRef = useRef<string | null>(null);
+  const [slipError, setSlipError] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSoundEnabled());
   const [betFeedback, setBetFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [refreshingWallet, setRefreshingWallet] = useState(false);
 
@@ -278,12 +290,14 @@ export function WinGoGameView({
         const netWinLoss =
           Math.round(settledBets.reduce((sum, b) => sum + (Number(b.netWinLoss) || 0), 0) * 100) / 100;
 
+        const isWinRound = netWinLoss >= 0;
         refreshAccount();
+        playBetResultSound(isWinRound ? 'win' : 'loss');
         setSettledPopup({
           periodId,
           totalStake,
           netWinLoss,
-          isWin: netWinLoss >= 0,
+          isWin: isWinRound,
           winningNumber: Number(outcome.winningNumber),
           winningColors: Array.isArray(outcome.winningColors) ? outcome.winningColors : [],
           winningSize: String(outcome.winningSize || ''),
@@ -447,7 +461,17 @@ export function WinGoGameView({
 
   const activeModeMeta = MODES.find((m) => m.id === mode) || MODES[0];
 
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setSoundEnabledPref(next);
+    if (next) {
+      unlockGameAudio();
+    }
+  };
+
   const openBetSlip = (sel: PendingSelection) => {
+    unlockGameAudio();
     if (!bettingOpen) {
       setBetFeedback({ type: 'error', text: t(language, 'game_closed_error') });
       return;
@@ -457,6 +481,8 @@ export function WinGoGameView({
       return;
     }
     setBetFeedback(null);
+    setSlipError(null);
+    slipIdempotencyKeyRef.current = createIdempotencyKey('bet');
     setSlipMultiplier(quickMultiplier);
     setSlip(sel);
   };
@@ -493,13 +519,36 @@ export function WinGoGameView({
   }, [slip, state, unitAmount, slipMultiplier]);
 
   const handleConfirmBet = async () => {
+    if (placingBetRef.current) return;
     if (!slip || !state || !slipQuote) return;
+    unlockGameAudio();
     if (!bettingOpen) {
-      setBetFeedback({ type: 'error', text: t(language, 'game_closed_error') });
+      setSlipError(t(language, 'game_closed_error'));
       return;
     }
+    const minWager = state.ruleset.config.minWager;
+    const maxWager = state.ruleset.config.maxWager;
+    if (!Number.isFinite(unitAmount) || unitAmount <= 0 || slipQuote.totalStake < minWager || slipQuote.totalStake > maxWager) {
+      setSlipError(
+        t(language, 'game_min_max', {
+          min: formatLocaleNumber(minWager, language),
+          max: formatLocaleNumber(maxWager, language),
+        })
+      );
+      return;
+    }
+    const availBal = wallet ? parseFloat(wallet.availableBalance) : NaN;
+    if (Number.isFinite(availBal) && slipQuote.totalStake > availBal) {
+      setSlipError('Insufficient available balance for this bet.');
+      return;
+    }
+
+    placingBetRef.current = true;
     setPlacingBet(true);
+    setSlipError(null);
     setBetFeedback(null);
+    const idempotencyKey = slipIdempotencyKeyRef.current || createIdempotencyKey('bet');
+    slipIdempotencyKeyRef.current = idempotencyKey;
     try {
       await apiFetch('/api/game/bet', {
         method: 'POST',
@@ -510,22 +559,27 @@ export function WinGoGameView({
           selection: slip.selection,
           unitAmount,
           multiplier: slipMultiplier,
-          idempotencyKey: createIdempotencyKey('bet'),
+          idempotencyKey,
         }),
       });
+      slipIdempotencyKeyRef.current = null;
       setSlip(null);
       setBetFeedback({
         type: 'success',
-        text: t(language, 'game_bet_accepted', {
+        text: `Bet Successful — ${t(language, 'game_bet_accepted', {
           period: state.currentRound.periodId,
           label: slip.label,
           stake: formatCurrency(slipQuote.totalStake, wallet?.currency, language),
-        }),
+        })}`,
       });
       await Promise.all([refreshAccount(), loadMyBets()]);
     } catch (err: any) {
-      setBetFeedback({ type: 'error', text: translateError(language, err?.message) });
+      slipIdempotencyKeyRef.current = createIdempotencyKey('bet');
+      const msg = translateError(language, err?.message);
+      setSlipError(msg);
+      setBetFeedback({ type: 'error', text: msg });
     } finally {
+      placingBetRef.current = false;
       setPlacingBet(false);
     }
   };
@@ -624,24 +678,37 @@ export function WinGoGameView({
             </div>
           </div>
 
-          {/* WinGo 3 Minutes Single Active Game */}
+          {/* WinGo 3 Minutes Single Active Game + Sound Control */}
           <div className="bg-white rounded-2xl p-1.5 shadow-sm border border-slate-100 grid grid-cols-1">
             {MODES.map((m) => (
               <div
                 key={m.id}
-                className="min-h-[60px] rounded-xl flex items-center justify-center gap-3 px-4 py-2 wingo-gradient text-white shadow-sm"
+                className="min-h-[60px] rounded-xl flex items-center justify-between gap-3 px-4 py-2 wingo-gradient text-white shadow-sm"
               >
-                <span className="w-8 h-8 rounded-full flex items-center justify-center bg-white/20 text-white">
-                  <Clock className="w-4 h-4" />
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold leading-tight whitespace-nowrap">
-                    {t(language, 'brand')}
+                <div className="w-8 shrink-0" aria-hidden="true" />
+                <div className="flex items-center justify-center gap-2.5">
+                  <span className="w-8 h-8 rounded-full flex items-center justify-center bg-white/20 text-white">
+                    <Clock className="w-4 h-4" />
                   </span>
-                  <span className="text-xs font-semibold leading-tight text-white/95">
-                    {t(language, m.subtitleKey)}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold leading-tight whitespace-nowrap">
+                      {t(language, 'brand')}
+                    </span>
+                    <span className="text-xs font-semibold leading-tight text-white/95">
+                      {t(language, m.subtitleKey)}
+                    </span>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={toggleSound}
+                  aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+                  title={soundEnabled ? 'Sound On' : 'Sound Off'}
+                  className="h-8 px-2.5 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center gap-1 text-[11px] font-bold transition-colors shrink-0"
+                >
+                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{soundEnabled ? 'ON' : 'OFF'}</span>
+                </button>
               </div>
             ))}
           </div>
@@ -1254,9 +1321,17 @@ export function WinGoGameView({
 
       {/* BET SLIP BOTTOM SHEET / MODAL */}
       {slip && slipQuote && state && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-xl">
-            <div className={`${slip.accentClass} text-white px-5 py-4 text-center relative`}>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            if (!placingBet) setSlip(null);
+          }}
+        >
+          <div
+            className="bg-white w-full sm:max-w-md max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-xl animate-in fade-in slide-in-from-bottom-4 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={`${slip.accentClass} text-white px-5 py-4 text-center relative shrink-0`}>
               <div className="text-xs font-semibold text-white/90">
                 {t(language, activeModeMeta.labelKey)} · <span dir="ltr">#{state.currentRound.periodId}</span>
               </div>
@@ -1265,15 +1340,23 @@ export function WinGoGameView({
               </div>
               <button
                 type="button"
+                disabled={placingBet}
                 onClick={() => setSlip(null)}
-                className="absolute end-3 top-3 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full hover:bg-white/15"
+                className="absolute end-3 top-3 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-50"
                 aria-label={t(language, 'common_close')}
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto overscroll-contain">
+              {slipError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{slipError}</span>
+                </div>
+              )}
+
               {/* Unit Amount Controls */}
               <div>
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-2">
@@ -1286,17 +1369,18 @@ export function WinGoGameView({
                   </span>
                 </div>
                 <div className="grid grid-cols-4 gap-2 mb-2.5">
-                  {state.ruleset.config.unitPresets.map((preset) => (
+                  {(state.ruleset.config.unitPresets?.length ? state.ruleset.config.unitPresets : [1, 10, 100, 1000]).map((preset) => (
                     <button
                       key={preset}
                       type="button"
                       onClick={() => {
+                        setSlipError(null);
                         setUnitAmount(preset);
                         setManualUnitText(String(preset));
                       }}
-                      className={`h-10 rounded-xl font-mono-num text-xs font-bold transition-colors ${
+                      className={`min-h-[44px] rounded-xl font-mono-num text-xs font-bold transition-colors ${
                         unitAmount === preset
-                          ? 'bg-[#F54E2E] text-white'
+                          ? 'bg-[#F54E2E] text-white shadow-xs'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
@@ -1306,10 +1390,12 @@ export function WinGoGameView({
                 </div>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min={1}
                   step="1"
                   value={manualUnitText}
                   onChange={(e) => {
+                    setSlipError(null);
                     setManualUnitText(e.target.value);
                     const n = parseFloat(e.target.value);
                     if (Number.isFinite(n) && n > 0) setUnitAmount(n);
@@ -1326,8 +1412,11 @@ export function WinGoGameView({
                   <div className="flex items-center gap-1.5" dir="ltr">
                     <button
                       type="button"
-                      onClick={() => setSlipMultiplier((m) => Math.max(1, m - 1))}
-                      className="w-8 h-8 rounded-lg bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
+                      onClick={() => {
+                        setSlipError(null);
+                        setSlipMultiplier((m) => Math.max(1, m - 1));
+                      }}
+                      className="w-9 h-9 rounded-lg bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
                     >
                       -
                     </button>
@@ -1336,22 +1425,28 @@ export function WinGoGameView({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setSlipMultiplier((m) => Math.min(1000, m + 1))}
-                      className="w-8 h-8 rounded-lg bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
+                      onClick={() => {
+                        setSlipError(null);
+                        setSlipMultiplier((m) => Math.min(1000, m + 1));
+                      }}
+                      className="w-9 h-9 rounded-lg bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
                     >
                       +
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-6 gap-1.5" dir="ltr">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5" dir="ltr">
                   {[1, 5, 10, 20, 50, 100].map((m) => (
                     <button
                       key={m}
                       type="button"
-                      onClick={() => setSlipMultiplier(m)}
-                      className={`h-9 rounded-lg font-mono-num text-xs font-bold transition-colors ${
+                      onClick={() => {
+                        setSlipError(null);
+                        setSlipMultiplier(m);
+                      }}
+                      className={`min-h-[42px] rounded-lg font-mono-num text-xs font-bold transition-colors ${
                         slipMultiplier === m
-                          ? 'bg-emerald-600 text-white'
+                          ? 'bg-emerald-600 text-white shadow-xs'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
@@ -1361,13 +1456,22 @@ export function WinGoGameView({
                 </div>
               </div>
 
-              {/* Transparent Breakdown: Stake Multiplier vs Payout Odds */}
+              {/* Transparent Breakdown: Unit, Multiplier, Total Stake, Fee, Net Stake, Odds, Potential Payout */}
               <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-1.5 text-xs">
                 <div className="flex justify-between text-slate-600">
-                  <span>
-                    {t(language, 'game_total_stake')} ({formatCurrency(unitAmount, currency, language)} ×{' '}
-                    {slipMultiplier})
+                  <span>{t(language, 'game_unit_amount')}</span>
+                  <span className="font-mono-num font-semibold text-slate-800" dir="ltr">
+                    {formatCurrency(unitAmount, currency, language)}
                   </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>{t(language, 'game_stake_multiplier')}</span>
+                  <span className="font-mono-num font-semibold text-slate-800" dir="ltr">
+                    X{slipMultiplier}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>{t(language, 'game_total_stake')}</span>
                   <span className="font-mono-num font-bold text-slate-900" dir="ltr">
                     {formatCurrency(slipQuote.totalStake, currency, language)}
                   </span>
@@ -1375,7 +1479,12 @@ export function WinGoGameView({
                 <div className="flex justify-between text-slate-500">
                   <span>{t(language, 'game_platform_fee', { fee: state.ruleset.config.feePercent })}</span>
                   <span className="font-mono-num" dir="ltr">
-                    -{formatCurrency(slipQuote.fee, currency, language)} ·{' '}
+                    -{formatCurrency(slipQuote.fee, currency, language)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Net Stake</span>
+                  <span className="font-mono-num font-semibold text-slate-800" dir="ltr">
                     {formatCurrency(slipQuote.netStake, currency, language)}
                   </span>
                 </div>
@@ -1395,26 +1504,34 @@ export function WinGoGameView({
                   </span>
                 </div>
               </div>
+            </div>
 
-              <div className="grid grid-cols-5 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setSlip(null)}
-                  className="col-span-2 h-12 rounded-xl bg-slate-100 text-slate-700 font-semibold text-sm hover:bg-slate-200"
-                >
-                  {t(language, 'common_cancel')}
-                </button>
-                <button
-                  type="button"
-                  disabled={placingBet || !bettingOpen}
-                  onClick={handleConfirmBet}
-                  className="col-span-3 h-12 rounded-xl wingo-gradient text-white font-bold text-sm shadow-sm hover:opacity-95 disabled:opacity-50"
-                >
-                  {placingBet
-                    ? t(language, 'game_submitting_bet')
-                    : `${t(language, 'game_confirm_bet')} (${formatCurrency(slipQuote.totalStake, currency, language)})`}
-                </button>
-              </div>
+            <div className="px-4 sm:px-5 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-slate-100 bg-white grid grid-cols-5 gap-2.5 shrink-0">
+              <button
+                type="button"
+                disabled={placingBet}
+                onClick={() => setSlip(null)}
+                className="col-span-2 h-12 rounded-xl bg-slate-100 text-slate-700 font-semibold text-sm hover:bg-slate-200 disabled:opacity-50"
+              >
+                {t(language, 'common_cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={placingBet || !bettingOpen}
+                onClick={handleConfirmBet}
+                className="col-span-3 h-12 rounded-xl wingo-gradient text-white font-bold text-sm shadow-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {placingBet ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{t(language, 'game_submitting_bet')}</span>
+                  </>
+                ) : (
+                  <span>
+                    {t(language, 'game_confirm_bet')} ({formatCurrency(slipQuote.totalStake, currency, language)})
+                  </span>
+                )}
+              </button>
             </div>
           </div>
         </div>
