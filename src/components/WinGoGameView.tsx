@@ -563,6 +563,8 @@ export function WinGoGameView({
         }),
       });
       slipIdempotencyKeyRef.current = null;
+      placingBetRef.current = false;
+      setPlacingBet(false);
       setSlip(null);
       setBetFeedback({
         type: 'success',
@@ -572,7 +574,7 @@ export function WinGoGameView({
           stake: formatCurrency(slipQuote.totalStake, wallet?.currency, language),
         })}`,
       });
-      await Promise.all([refreshAccount(), loadMyBets()]);
+      void Promise.all([refreshAccount(), loadMyBets()]);
     } catch (err: any) {
       slipIdempotencyKeyRef.current = createIdempotencyKey('bet');
       const msg = translateError(language, err?.message);
