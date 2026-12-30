@@ -1553,25 +1553,108 @@ export function WinGoGameView({
 
       {/* HOW TO PLAY & RULESET MODAL */}
       {showHowToPlay && state && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-lg rounded-3xl overflow-hidden shadow-xl max-h-[85vh] flex flex-col">
-            <div className="wingo-gradient text-white px-5 py-4 flex items-center justify-between">
-              <h3 className="font-display font-bold text-base">
-                {t(language, 'game_rules_title', { version: state.ruleset.version })}
-              </h3>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="WINGO777 — HOW TO PLAY"
+          onClick={() => setShowHowToPlay(false)}
+        >
+          <div
+            className="bg-white w-full max-w-lg rounded-3xl overflow-hidden shadow-2xl max-h-[88dvh] flex flex-col animate-in fade-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="wingo-gradient text-white px-5 py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <h3 className="font-display font-bold text-sm sm:text-base tracking-wide">
+                  WINGO777 — HOW TO PLAY
+                </h3>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowHowToPlay(false)}
                 aria-label={t(language, 'common_close')}
-                className="p-1"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-white/15 transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 overflow-y-auto space-y-3 text-xs text-slate-600 leading-relaxed">
-              <p>{t(language, 'game_rules_intro')}</p>
-              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
-                <div className="font-bold text-slate-900">{t(language, 'game_rules_payout_heading')}</div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain space-y-3.5 text-xs text-slate-600 leading-relaxed">
+              {/* Introduction */}
+              <p className="text-slate-700 font-medium">
+                Welcome to Wingo777 WinGo 3 Minutes. Follow these simple instructions to understand how the game works.
+              </p>
+
+              {/* How to Play Steps */}
+              <div className="rounded-2xl bg-orange-50/70 border border-orange-200/80 p-3.5 space-y-1.5">
+                <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
+                  How to Play
+                </div>
+                <ol className="list-decimal list-inside space-y-1 text-slate-700">
+                  <li>Select your betting option.</li>
+                  <li>Choose Green, Violet, Red, a number, Big or Small.</li>
+                  <li>Select your betting amount.</li>
+                  <li>Choose your stake multiplier.</li>
+                  <li>Check your total stake, platform fee and potential payout.</li>
+                  <li>Click Confirm Bet to submit your bet.</li>
+                  <li>Wait for the current 3-minute round to finish.</li>
+                  <li>Check the official result and your betting history.</li>
+                </ol>
+              </div>
+
+              {/* Game Information */}
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5">
+                <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
+                  Game Information
+                </div>
+                <ul className="space-y-1 text-slate-700">
+                  <li>• <span className="font-semibold">Game:</span> WinGo 3 Minutes only.</li>
+                  <li>• <span className="font-semibold">Round duration:</span> 3 minutes.</li>
+                  <li>• <span className="font-semibold">Period ID:</span> Generated and controlled by the backend.</li>
+                  <li>• <span className="font-semibold">Results:</span> Official server-controlled results.</li>
+                  <li>• <span className="font-semibold">Betting deadline:</span> Bets must be accepted before the round closes.</li>
+                </ul>
+              </div>
+
+              {/* Color and Number Guide + Big / Small */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5">
+                  <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
+                    Color and Number Guide
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span><span className="font-semibold text-slate-800">Green:</span> 1, 3, 7, 9</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
+                    <span><span className="font-semibold text-slate-800">Red:</span> 2, 4, 6, 8</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-violet-500 shrink-0" />
+                    <span><span className="font-semibold text-slate-800">Violet:</span> 0, 5</span>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5">
+                  <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
+                    Big / Small
+                  </div>
+                  <div><span className="font-semibold text-slate-800">Big:</span> 5–9</div>
+                  <div><span className="font-semibold text-slate-800">Small:</span> 0–4</div>
+                  <p className="text-[11px] text-slate-500 pt-0.5">
+                    Applicable color, number and Big/Small outcomes follow the existing official game rules.
+                  </p>
+                </div>
+              </div>
+
+              {/* Payout Information (from backend ruleset) */}
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5">
+                <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
+                  Payout Information ({state.ruleset.version})
+                </div>
                 <div>
                   • {t(language, 'game_color_green')} (1, 3, 7, 9): {state.ruleset.config.payoutMultipliers.colorStandard}x{' '}
                   {t(language, 'game_violet_split_note', {
@@ -1602,7 +1685,12 @@ export function WinGoGameView({
                   })}
                 </div>
               </div>
-              <p className="text-amber-700">{t(language, 'game_rules_disclaimer')}</p>
+
+              {/* Important Notice */}
+              <div className="rounded-2xl bg-amber-50 border border-amber-200/80 p-3 text-amber-900 text-[11px] font-medium">
+                <span className="font-bold">Important Notice: </span>
+                Every round is controlled by the server. Players should check their selected betting option, amount and potential payout before confirming.
+              </div>
             </div>
           </div>
         </div>
