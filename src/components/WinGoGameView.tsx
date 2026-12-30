@@ -43,6 +43,7 @@ import {
 } from '../lib/i18n';
 import { ColorDots, NumberBall } from './WinGoBrand';
 import { computeRoundTiming, createClockAnchor, type ServerClockAnchor } from '../lib/syncClock';
+import { BetResultPopupModal, type SettledRoundPopupData } from './BetResultPopupModal';
 
 interface LiveGameState {
   serverTimeMs: number;
@@ -117,11 +118,8 @@ interface PendingSelection {
   accentClass: string;
 }
 
-const MODES: { id: WinGoMode; subtitleKey: 'game_mode_30s' | 'game_mode_1m' | 'game_mode_3m' | 'game_mode_5m'; labelKey: 'game_mode_label_30s' | 'game_mode_label_1m' | 'game_mode_label_3m' | 'game_mode_label_5m' }[] = [
-  { id: '30s', subtitleKey: 'game_mode_30s', labelKey: 'game_mode_label_30s' },
-  { id: '1m', subtitleKey: 'game_mode_1m', labelKey: 'game_mode_label_1m' },
+const MODES: { id: WinGoMode; subtitleKey: 'game_mode_3m'; labelKey: 'game_mode_label_3m' }[] = [
   { id: '3m', subtitleKey: 'game_mode_3m', labelKey: 'game_mode_label_3m' },
-  { id: '5m', subtitleKey: 'game_mode_5m', labelKey: 'game_mode_label_5m' },
 ];
 
 export function WinGoGameView({
@@ -134,12 +132,12 @@ export function WinGoGameView({
   onRequireLogin: () => void;
 }) {
   const { user, wallet, refreshAccount, language } = useAuth();
-  const [mode, setMode] = useState<WinGoMode>('30s');
+  const [mode] = useState<WinGoMode>('3m');
   const [state, setState] = useState<LiveGameState | null>(null);
   const [clockAnchor, setClockAnchor] = useState<ServerClockAnchor | null>(null);
   const [perfTickMs, setPerfTickMs] = useState(() => performance.now());
   const stateReqSeqRef = useRef(0);
-  const activeModeRef = useRef<WinGoMode>('30s');
+  const activeModeRef = useRef<WinGoMode>('3m');
   activeModeRef.current = mode;
   const [announcement, setAnnouncement] = useState<string>(
     'WinGo runs authoritative server-timed rounds with SHA-256 seed commitments and transactional PostgreSQL settlements.'
@@ -157,9 +155,13 @@ export function WinGoGameView({
   const [betFeedback, setBetFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [refreshingWallet, setRefreshingWallet] = useState(false);
 
-  // Result reveal animation banner
+  // Result reveal animation banner & settled bet Win/Loss popup
   const lastPeriodRef = useRef<string | null>(null);
   const [revealResult, setRevealResult] = useState<LiveGameState['recentResults'][0] | null>(null);
+  const [settledPopup, setSettledPopup] = useState<SettledRoundPopupData | null>(null);
+  const seenSettledPeriodsRef = useRef<Set<string>>(new Set());
+  const pendingPeriodsRef = useRef<Set<string>>(new Set());
+  const popupOwnerUserIdRef = useRef<number | null>(null);
 
   // History / My Bets / Chart tabs
   const [bottomTab, setBottomTab] = useState<'history' | 'my-bets' | 'chart'>('history');
@@ -222,6 +224,104 @@ export function WinGoGameView({
     }
   }, [mode, historyPage, historySearch, historyDateFrom]);
 
+  const evaluateSettledBetsForPopup = useCallback(
+    (items: any[], currentUserId: number) => {
+      if (!Array.isArray(items) || items.length === 0) return;
+      if (popupOwnerUserIdRef.current !== currentUserId) return;
+
+      const byPeriod = new Map<string, any[]>();
+      for (const item of items) {
+        if (!item?.periodId || item.mode !== '3m') continue;
+        if (item.status === 'pending') {
+          pendingPeriodsRef.current.add(item.periodId);
+        }
+        const list = byPeriod.get(item.periodId) || [];
+        list.push(item);
+        byPeriod.set(item.periodId, list);
+      }
+
+      const nowMs = Date.now();
+      for (const [periodId, betsInRound] of byPeriod.entries()) {
+        if (seenSettledPeriodsRef.current.has(periodId)) continue;
+        const hasPending = betsInRound.some((b) => b.status === 'pending');
+        if (hasPending) continue;
+
+        const settledBets = betsInRound.filter((b) => b.status === 'won' || b.status === 'lost');
+        if (settledBets.length === 0) continue;
+
+        const outcome = settledBets.find((b) => b.roundOutcome)?.roundOutcome;
+        if (!outcome || outcome.winningNumber === null || outcome.winningNumber === undefined) continue;
+
+        const wasPendingInSession = pendingPeriodsRef.current.has(periodId);
+        const latestSettledMs = settledBets.reduce((max, b) => {
+          const ts = b.settledAt ? Date.parse(b.settledAt) : 0;
+          return Number.isFinite(ts) && ts > max ? ts : max;
+        }, 0);
+        const isRecentlySettled = latestSettledMs > 0 && nowMs - latestSettledMs <= 180_000;
+
+        if (!wasPendingInSession && !isRecentlySettled) continue;
+
+        seenSettledPeriodsRef.current.add(periodId);
+        pendingPeriodsRef.current.delete(periodId);
+        try {
+          const recentSeen = Array.from(seenSettledPeriodsRef.current).slice(-50);
+          window.localStorage.setItem(
+            `wingo777_seen_settled_v1_${currentUserId}`,
+            JSON.stringify(recentSeen)
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+
+        const totalStake =
+          Math.round(settledBets.reduce((sum, b) => sum + (Number(b.totalStake) || 0), 0) * 100) / 100;
+        const netWinLoss =
+          Math.round(settledBets.reduce((sum, b) => sum + (Number(b.netWinLoss) || 0), 0) * 100) / 100;
+
+        refreshAccount();
+        setSettledPopup({
+          periodId,
+          totalStake,
+          netWinLoss,
+          isWin: netWinLoss >= 0,
+          winningNumber: Number(outcome.winningNumber),
+          winningColors: Array.isArray(outcome.winningColors) ? outcome.winningColors : [],
+          winningSize: String(outcome.winningSize || ''),
+          bets: settledBets.map((b) => ({
+            id: Number(b.id),
+            category: String(b.category),
+            selection: String(b.selection),
+            totalStake: Number(b.totalStake) || 0,
+            netWinLoss: Number(b.netWinLoss) || 0,
+            status: String(b.status),
+          })),
+        });
+        break;
+      }
+    },
+    [refreshAccount]
+  );
+
+  useEffect(() => {
+    if (!user?.id) {
+      popupOwnerUserIdRef.current = null;
+      seenSettledPeriodsRef.current = new Set();
+      pendingPeriodsRef.current = new Set();
+      setSettledPopup(null);
+      return;
+    }
+    popupOwnerUserIdRef.current = user.id;
+    pendingPeriodsRef.current = new Set();
+    setSettledPopup(null);
+    try {
+      const raw = window.localStorage.getItem(`wingo777_seen_settled_v1_${user.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      seenSettledPeriodsRef.current = new Set(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      seenSettledPeriodsRef.current = new Set();
+    }
+  }, [user?.id]);
+
   const loadMyBets = useCallback(async () => {
     if (!user) {
       setMyBetsData(null);
@@ -234,12 +334,18 @@ export function WinGoGameView({
         page: String(myBetsPage),
         pageSize: '10',
       });
-      const data = await apiFetch(`/api/game/my-bets?${params.toString()}`);
+      const data = await apiFetch<any>(`/api/game/my-bets?${params.toString()}`);
       setMyBetsData(data);
+      if (myBetsStatus === 'all' && myBetsPage === 1) {
+        evaluateSettledBetsForPopup(data?.items || [], user.id);
+      } else {
+        const latestData = await apiFetch<any>(`/api/game/my-bets?mode=3m&status=all&page=1&pageSize=10`);
+        evaluateSettledBetsForPopup(latestData?.items || [], user.id);
+      }
     } catch (err) {
       console.error('Failed to load my bets:', err);
     }
-  }, [user, mode, myBetsStatus, myBetsPage]);
+  }, [user, mode, myBetsStatus, myBetsPage, evaluateSettledBetsForPopup]);
 
   useEffect(() => {
     apiFetch<{ announcement: { text: string } }>('/api/public/announcement')
@@ -303,9 +409,12 @@ export function WinGoGameView({
   useEffect(() => {
     const poll = setInterval(() => {
       loadModeState(mode);
+      if (user && pendingPeriodsRef.current.size > 0) {
+        loadMyBets();
+      }
     }, 4000);
     return () => clearInterval(poll);
-  }, [mode, loadModeState]);
+  }, [mode, user, loadModeState, loadMyBets]);
 
   useEffect(() => {
     if (state && remainingSec === 0) {
@@ -515,37 +624,26 @@ export function WinGoGameView({
             </div>
           </div>
 
-          {/* 4 Game Duration Tabs (30s, 1m, 3m, 5m) */}
-          <div className="bg-white rounded-2xl p-1.5 shadow-sm border border-slate-100 grid grid-cols-4 gap-1">
-            {MODES.map((m) => {
-              const active = mode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setMode(m.id)}
-                  className={`min-h-[72px] rounded-xl flex flex-col items-center justify-center gap-1 px-1 py-2 transition-all ${
-                    active
-                      ? 'wingo-gradient text-white shadow-sm'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                  }`}
-                >
-                  <span
-                    className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                      active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    <Clock className="w-4 h-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight whitespace-nowrap">
+          {/* WinGo 3 Minutes Single Active Game */}
+          <div className="bg-white rounded-2xl p-1.5 shadow-sm border border-slate-100 grid grid-cols-1">
+            {MODES.map((m) => (
+              <div
+                key={m.id}
+                className="min-h-[60px] rounded-xl flex items-center justify-center gap-3 px-4 py-2 wingo-gradient text-white shadow-sm"
+              >
+                <span className="w-8 h-8 rounded-full flex items-center justify-center bg-white/20 text-white">
+                  <Clock className="w-4 h-4" />
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-bold leading-tight whitespace-nowrap">
                     {t(language, 'brand')}
                   </span>
-                  <span className={`text-[11px] font-semibold leading-tight ${active ? 'text-white/95' : 'text-slate-400'}`}>
+                  <span className="text-xs font-semibold leading-tight text-white/95">
                     {t(language, m.subtitleKey)}
                   </span>
-                </button>
-              );
-            })}
+                </div>
+              </div>
+            ))}
           </div>
 
           {/* Authoritative Countdown & Period Ticket Card */}
@@ -1533,6 +1631,15 @@ export function WinGoGameView({
           </div>
         </div>
       )}
+
+      {/* AUTOMATIC SETTLED BET WIN / LOSS POPUP */}
+      <BetResultPopupModal
+        data={settledPopup}
+        currency={wallet?.currency}
+        language={language}
+        localizeToken={localizeToken}
+        onClose={() => setSettledPopup(null)}
+      />
     </div>
   );
 }

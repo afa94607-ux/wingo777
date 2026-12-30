@@ -34,7 +34,7 @@ export interface WalletData {
   updatedAt: string;
 }
 
-export type WinGoMode = '30s' | '1m' | '3m' | '5m';
+export type WinGoMode = '3m';
 
 const SESSION_TOKEN_KEY = 'wingo777_session_token';
 
