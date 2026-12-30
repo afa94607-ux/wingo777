@@ -165,6 +165,14 @@ export function WinGoGameView({
   const [slipError, setSlipError] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSoundEnabled());
   const [betFeedback, setBetFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [betConfirmation, setBetConfirmation] = useState<{
+    betAmount: number;
+    selectionLabel: string;
+    multiplier: number;
+    totalStake: number;
+    periodId: string;
+    submittedAt: string;
+  } | null>(null);
   const [refreshingWallet, setRefreshingWallet] = useState(false);
 
   // Result reveal animation banner & settled bet Win/Loss popup
@@ -473,6 +481,12 @@ export function WinGoGameView({
 
   const activeModeMeta = MODES.find((m) => m.id === mode) || MODES[0];
 
+  useEffect(() => {
+    if (!betConfirmation) return;
+    const timer = window.setTimeout(() => setBetConfirmation(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [betConfirmation]);
+
   const toggleSound = () => {
     const next = !soundEnabled;
     setSoundEnabled(next);
@@ -561,9 +575,33 @@ export function WinGoGameView({
     setBetFeedback(null);
     const idempotencyKey = slipIdempotencyKeyRef.current || createIdempotencyKey('bet');
     slipIdempotencyKeyRef.current = idempotencyKey;
+
+    const showAcceptedConfirmation = (createdAtIso?: string) => {
+      slipIdempotencyKeyRef.current = null;
+      placingBetRef.current = false;
+      setPlacingBet(false);
+      setSlip(null);
+      setBetConfirmation({
+        betAmount: unitAmount,
+        selectionLabel: slip.label,
+        multiplier: slipMultiplier,
+        totalStake: slipQuote.totalStake,
+        periodId: state.currentRound.periodId,
+        submittedAt: createdAtIso || new Date().toISOString(),
+      });
+      setBetFeedback({
+        type: 'success',
+        text: `BET SUCCESSFUL! Your bet has been successfully placed on #${state.currentRound.periodId}.`,
+      });
+      void Promise.all([refreshAccount(), loadMyBets()]);
+    };
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
     try {
-      await apiFetch('/api/game/bet', {
+      const res = await apiFetch<{ bet?: { createdAt?: string } }>('/api/game/bet', {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify({
           mode,
           periodId: state.currentRound.periodId,
@@ -574,24 +612,36 @@ export function WinGoGameView({
           idempotencyKey,
         }),
       });
-      slipIdempotencyKeyRef.current = null;
-      placingBetRef.current = false;
-      setPlacingBet(false);
-      setSlip(null);
-      setBetFeedback({
-        type: 'success',
-        text: `Bet Successful — ${t(language, 'game_bet_accepted', {
-          period: state.currentRound.periodId,
-          label: slip.label,
-          stake: formatCurrency(slipQuote.totalStake, wallet?.currency, language),
-        })}`,
-      });
-      void Promise.all([refreshAccount(), loadMyBets()]);
+      window.clearTimeout(timeoutId);
+      showAcceptedConfirmation(res?.bet?.createdAt);
     } catch (err: any) {
-      slipIdempotencyKeyRef.current = createIdempotencyKey('bet');
-      const msg = translateError(language, err?.message);
-      setSlipError(msg);
-      setBetFeedback({ type: 'error', text: msg });
+      window.clearTimeout(timeoutId);
+      const isNetworkOrTimeout = !err?.status || err?.name === 'AbortError';
+      if (isNetworkOrTimeout) {
+        try {
+          const check = await apiFetch<{ items?: Array<{ idempotencyKey?: string; createdAt?: string }> }>(
+            '/api/game/my-bets?mode=3m&status=all&page=1&pageSize=10'
+          );
+          const matched = (check?.items || []).find((b) => b.idempotencyKey === idempotencyKey);
+          if (matched) {
+            showAcceptedConfirmation(matched.createdAt);
+            return;
+          }
+        } catch {
+          // Fall through to retryable error while preserving the same idempotencyKey
+        }
+        const timeoutMsg =
+          err?.name === 'AbortError'
+            ? 'Request timed out. Your bet was not confirmed—please tap Confirm Bet to retry safely.'
+            : 'Network error while submitting. Please tap Confirm Bet to retry safely.';
+        setSlipError(timeoutMsg);
+        setBetFeedback({ type: 'error', text: timeoutMsg });
+      } else {
+        slipIdempotencyKeyRef.current = createIdempotencyKey('bet');
+        const msg = translateError(language, err?.message);
+        setSlipError(msg);
+        setBetFeedback({ type: 'error', text: msg });
+      }
     } finally {
       placingBetRef.current = false;
       setPlacingBet(false);
@@ -813,8 +863,74 @@ export function WinGoGameView({
             </div>
           )}
 
+          {/* BET SUCCESSFUL! Confirmation Card */}
+          {betConfirmation && (
+            <div
+              className="rounded-2xl bg-emerald-50 border border-emerald-300 p-4 shadow-sm space-y-2.5 animate-in fade-in slide-in-from-top-2 duration-200"
+              role="status"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 text-emerald-800">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <div>
+                    <div className="text-sm font-extrabold tracking-wide text-emerald-800">
+                      BET SUCCESSFUL!
+                    </div>
+                    <div className="text-xs font-medium text-emerald-700">
+                      Your bet has been successfully placed!
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBetConfirmation(null)}
+                  aria-label={t(language, 'common_close')}
+                  className="p-1 rounded-full text-emerald-700 hover:bg-emerald-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-emerald-200/80 text-xs">
+                <div>
+                  <span className="text-emerald-700/80 block text-[11px]">Bet Amount</span>
+                  <span className="font-bold font-mono-num text-emerald-950" dir="ltr">
+                    {formatCurrency(betConfirmation.betAmount, currency, language)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-emerald-700/80 block text-[11px]">Selected Option</span>
+                  <span className="font-bold text-emerald-950">{betConfirmation.selectionLabel}</span>
+                </div>
+                <div>
+                  <span className="text-emerald-700/80 block text-[11px]">Stake Multiplier</span>
+                  <span className="font-bold font-mono-num text-emerald-950" dir="ltr">
+                    X{betConfirmation.multiplier}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-emerald-700/80 block text-[11px]">Total Stake</span>
+                  <span className="font-bold font-mono-num text-emerald-950" dir="ltr">
+                    {formatCurrency(betConfirmation.totalStake, currency, language)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-emerald-700/80 block text-[11px]">Period ID</span>
+                  <span className="font-bold font-mono-num text-emerald-950" dir="ltr">
+                    {betConfirmation.periodId}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-emerald-700/80 block text-[11px]">Submission Time</span>
+                  <span className="font-bold font-mono-num text-emerald-950" dir="ltr">
+                    {formatLocaleTime(betConfirmation.submittedAt, language)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Feedback banner */}
-          {betFeedback && (
+          {betFeedback && !betConfirmation && (
             <div
               className={`rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 border ${
                 betFeedback.type === 'success'
