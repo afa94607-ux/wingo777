@@ -9,6 +9,9 @@ export interface SettledBetPopupItem {
   category: string;
   selection: string;
   totalStake: number;
+  feeAmount: number;
+  netStake: number;
+  actualPayout: number;
   netWinLoss: number;
   status: string;
 }
@@ -16,6 +19,9 @@ export interface SettledBetPopupItem {
 export interface SettledRoundPopupData {
   periodId: string;
   totalStake: number;
+  feeAmount: number;
+  netStake: number;
+  actualPayout: number;
   netWinLoss: number;
   isWin: boolean;
   winningNumber: number;
@@ -47,6 +53,29 @@ function numberBallClass(num: number): string {
   return num % 2 === 1 ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white';
 }
 
+function formatSelectionPill(
+  bet: SettledBetPopupItem,
+  localizeToken: (token: string) => string
+): { label: string; badgeClass: string } {
+  const sel = bet.selection.toLowerCase();
+  if (bet.category === 'color') {
+    return {
+      label: localizeToken(sel),
+      badgeClass: colorBadgeClass(sel),
+    };
+  }
+  if (bet.category === 'number') {
+    return {
+      label: `#${bet.selection}`,
+      badgeClass: 'bg-slate-800 text-white',
+    };
+  }
+  return {
+    label: localizeToken(sel),
+    badgeClass: 'bg-amber-500 text-white',
+  };
+}
+
 export function BetResultPopupModal({
   data,
   currency,
@@ -75,9 +104,21 @@ export function BetResultPopupModal({
   if (!data || typeof document === 'undefined') return null;
 
   const isWin = data.isWin;
-  const absNet = Math.abs(data.netWinLoss);
-  const formattedNet = `${isWin ? '+' : '-'}${formatCurrency(absNet, currency, language)}`;
-  const formattedStake = formatCurrency(data.totalStake, currency, language);
+  const formattedOriginalBet = formatCurrency(data.totalStake, currency, language);
+  const formattedFee = formatCurrency(data.feeAmount, currency, language);
+  const formattedNetStake = formatCurrency(data.netStake, currency, language);
+  const formattedTotalReturn = formatCurrency(isWin ? data.actualPayout : 0, currency, language);
+  const formattedNetProfit = isWin
+    ? `${data.netWinLoss >= 0 ? '+' : '-'}${formatCurrency(Math.abs(data.netWinLoss), currency, language)}`
+    : formatCurrency(0, currency, language);
+  const formattedActualLoss = `-${formatCurrency(Math.abs(data.netWinLoss), currency, language)}`;
+
+  // Deduplicated player color/selection pills
+  const uniqueSelections = Array.from(
+    new Map(
+      data.bets.map((b) => [`${b.category}:${b.selection.toLowerCase()}`, formatSelectionPill(b, localizeToken)])
+    ).values()
+  );
 
   return createPortal(
     <div
@@ -88,7 +129,7 @@ export function BetResultPopupModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[340px] flex flex-col items-center animate-in fade-in zoom-in-95 duration-200"
+        className="w-full max-w-[355px] flex flex-col items-center animate-in fade-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Emblem + Ribbon Header */}
@@ -116,7 +157,7 @@ export function BetResultPopupModal({
           }`}
         >
           {/* Win / Loss Heading */}
-          <div className="text-center mb-3">
+          <div className="text-center mb-2.5">
             <h2 className="text-2xl font-extrabold tracking-tight drop-shadow-xs">
               {isWin ? 'Congratulations!' : 'Better Luck Next Time!'}
             </h2>
@@ -126,7 +167,7 @@ export function BetResultPopupModal({
           </div>
 
           {/* Winning Game Result Row */}
-          <div className="flex items-center justify-center gap-1.5 flex-wrap mb-3.5 text-xs">
+          <div className="flex items-center justify-center gap-1.5 flex-wrap mb-3 text-xs">
             <span className="text-white/90 font-semibold mr-1">Result:</span>
             {data.winningColors.map((color) => (
               <span
@@ -152,39 +193,97 @@ export function BetResultPopupModal({
           <div className="h-2.5 mx-1 rounded-full bg-black/25 shadow-inner" />
 
           {/* White Ticket Slip */}
-          <div className="-mt-1.5 mx-2 bg-white rounded-b-2xl rounded-t-sm px-4 py-4 text-slate-800 shadow-lg text-center">
+          <div className="-mt-1.5 mx-2 bg-white rounded-b-2xl rounded-t-sm px-4 py-3.5 text-slate-800 shadow-lg text-center">
             <div
               className={`text-[11px] font-bold uppercase tracking-wider ${
                 isWin ? 'text-emerald-600' : 'text-rose-600'
               }`}
             >
-              {isWin ? 'Net Winning' : 'Lost Stake'}
+              {isWin ? 'Total Return' : 'Actual Loss'}
             </div>
             <div
-              className={`mt-1 text-3xl font-extrabold font-mono-num tracking-tight ${
+              className={`mt-0.5 text-3xl font-extrabold font-mono-num tracking-tight ${
                 isWin ? 'text-emerald-600' : 'text-rose-600'
               }`}
               dir="ltr"
             >
-              {formattedNet}
+              {isWin ? formattedTotalReturn : formattedActualLoss}
             </div>
 
-            <div className="mt-3 pt-2.5 border-t border-dashed border-slate-200 space-y-1 text-xs text-slate-600">
+            <div className="mt-3 pt-2.5 border-t border-dashed border-slate-200 space-y-1.5 text-xs text-slate-600">
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-500">Bet Amount</span>
+                <span className="font-medium text-slate-500">Original Bet</span>
                 <span className="font-bold font-mono-num text-slate-800" dir="ltr">
-                  {formattedStake}
+                  {formattedOriginalBet}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-500">Game</span>
-                <span className="font-bold text-slate-800">WinGo 3 Minutes</span>
+                <span className="font-medium text-slate-500">Platform Fee</span>
+                <span className="font-semibold font-mono-num text-slate-700" dir="ltr">
+                  {formattedFee}
+                </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-500">Period ID</span>
+                <span className="font-medium text-slate-500">Net Stake</span>
                 <span className="font-bold font-mono-num text-slate-800" dir="ltr">
-                  {data.periodId}
+                  {formattedNetStake}
                 </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-slate-500">Net Profit</span>
+                <span
+                  className={`font-bold font-mono-num ${
+                    isWin ? 'text-emerald-600' : 'text-slate-700'
+                  }`}
+                  dir="ltr"
+                >
+                  {formattedNetProfit}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-slate-500">Total Return</span>
+                <span
+                  className={`font-extrabold font-mono-num ${
+                    isWin ? 'text-emerald-600' : 'text-slate-700'
+                  }`}
+                  dir="ltr"
+                >
+                  {formattedTotalReturn}
+                </span>
+              </div>
+              {!isWin && (
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-500">Actual Loss</span>
+                  <span className="font-extrabold font-mono-num text-rose-600" dir="ltr">
+                    {formattedActualLoss}
+                  </span>
+                </div>
+              )}
+
+              <div className="pt-1.5 mt-1 border-t border-slate-100 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-500">Color Bet</span>
+                  <div className="flex items-center gap-1 flex-wrap justify-end">
+                    {uniqueSelections.map((sel, idx) => (
+                      <span
+                        key={`${sel.label}-${idx}`}
+                        className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${sel.badgeClass}`}
+                      >
+                        {sel.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-500">Game</span>
+                  <span className="font-bold text-slate-800">WinGo 3 Minutes</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-500">Period ID</span>
+                  <span className="font-bold font-mono-num text-slate-800" dir="ltr">
+                    {data.periodId}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -195,19 +294,20 @@ export function BetResultPopupModal({
                   return (
                     <div
                       key={b.id}
-                      className="flex items-center justify-between px-2 py-1 rounded-lg bg-slate-50"
+                      className="flex items-center justify-between px-2 py-1 rounded-lg bg-slate-50 gap-2"
                     >
-                      <span className="font-semibold text-slate-700 capitalize">
-                        {b.category}: {localizeToken(b.selection)}
+                      <span className="font-semibold text-slate-700 capitalize truncate">
+                        {b.category}: {localizeToken(b.selection)} ({formatCurrency(b.totalStake, currency, language)})
                       </span>
                       <span
-                        className={`font-bold font-mono-num ${
+                        className={`font-bold font-mono-num shrink-0 ${
                           bWin ? 'text-emerald-600' : 'text-rose-600'
                         }`}
                         dir="ltr"
                       >
-                        {bWin ? '+' : '-'}
-                        {formatCurrency(Math.abs(b.netWinLoss), currency, language)}
+                        {bWin
+                          ? `+${formatCurrency(b.actualPayout, currency, language)}`
+                          : `-${formatCurrency(Math.abs(b.netWinLoss), currency, language)}`}
                       </span>
                     </div>
                   );

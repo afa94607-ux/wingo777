@@ -287,15 +287,24 @@ export function WinGoGameView({
 
         const totalStake =
           Math.round(settledBets.reduce((sum, b) => sum + (Number(b.totalStake) || 0), 0) * 100) / 100;
+        const feeAmount =
+          Math.round(settledBets.reduce((sum, b) => sum + (Number(b.feeAmount) || 0), 0) * 100) / 100;
+        const netStake =
+          Math.round(settledBets.reduce((sum, b) => sum + (Number(b.netStake) || 0), 0) * 100) / 100;
+        const actualPayout =
+          Math.round(settledBets.reduce((sum, b) => sum + (Number(b.actualPayout) || 0), 0) * 100) / 100;
         const netWinLoss =
           Math.round(settledBets.reduce((sum, b) => sum + (Number(b.netWinLoss) || 0), 0) * 100) / 100;
 
-        const isWinRound = netWinLoss >= 0;
+        const isWinRound = actualPayout > 0 && netWinLoss >= 0;
         refreshAccount();
         playBetResultSound(isWinRound ? 'win' : 'loss');
         setSettledPopup({
           periodId,
           totalStake,
+          feeAmount,
+          netStake,
+          actualPayout,
           netWinLoss,
           isWin: isWinRound,
           winningNumber: Number(outcome.winningNumber),
@@ -306,6 +315,9 @@ export function WinGoGameView({
             category: String(b.category),
             selection: String(b.selection),
             totalStake: Number(b.totalStake) || 0,
+            feeAmount: Number(b.feeAmount) || 0,
+            netStake: Number(b.netStake) || 0,
+            actualPayout: Number(b.actualPayout) || 0,
             netWinLoss: Number(b.netWinLoss) || 0,
             status: String(b.status),
           })),
