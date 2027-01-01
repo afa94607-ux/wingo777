@@ -73,6 +73,7 @@ export function WalletFinanceViews({
   const [activeOrder, setActiveOrder] = useState<any>(null);
   const [utrInput, setUtrInput] = useState('');
   const [depositHistory, setDepositHistory] = useState<any[]>([]);
+  const [rejectedDepositAlert, setRejectedDepositAlert] = useState<any>(null);
 
   // Bank accounts state
   const [bankList, setBankList] = useState<any[]>([]);
@@ -130,22 +131,73 @@ export function WalletFinanceViews({
     }
   }, [user]);
 
+  const evaluateRejectedDepositAlerts = useCallback(
+    (items: any[]) => {
+      if (!user?.id || !Array.isArray(items)) return;
+      const storageKey = `wingo777_seen_rejected_dep_v1_${user.id}`;
+      let seen: string[] = [];
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        seen = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(seen)) seen = [];
+      } catch {
+        seen = [];
+      }
+      const seenSet = new Set<string>(seen);
+      const newlyRejected = items.find(
+        (dep) => dep.status === 'rejected' && (dep.rejectionReason || dep.reviewNote) && !seenSet.has(dep.orderRef)
+      );
+      if (newlyRejected) {
+        seenSet.add(newlyRejected.orderRef);
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(Array.from(seenSet).slice(-40)));
+        } catch {
+          // Ignore storage quota errors
+        }
+        setRejectedDepositAlert(newlyRejected);
+      }
+    },
+    [user?.id]
+  );
+
+  const refreshDepositsHistory = useCallback(async () => {
+    if (!user) return;
+    try {
+      const depRes = await apiFetch<{ items?: any[] }>('/api/wallet/deposits');
+      const items = depRes.items || [];
+      setDepositHistory(items);
+      evaluateRejectedDepositAlerts(items);
+    } catch {
+      // Silent background refresh
+    }
+  }, [user, evaluateRejectedDepositAlerts]);
+
   useEffect(() => {
     if (subTab !== 'deposit' || !user) return;
     refreshPaymentChannels();
-    const onFocus = () => refreshPaymentChannels();
+    refreshDepositsHistory();
+    const onFocus = () => {
+      refreshPaymentChannels();
+      refreshDepositsHistory();
+    };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') refreshPaymentChannels();
+      if (document.visibilityState === 'visible') {
+        refreshPaymentChannels();
+        refreshDepositsHistory();
+      }
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
-    const interval = setInterval(refreshPaymentChannels, 15000);
+    const interval = setInterval(() => {
+      refreshPaymentChannels();
+      refreshDepositsHistory();
+    }, 15000);
     return () => {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
       clearInterval(interval);
     };
-  }, [subTab, user, refreshPaymentChannels]);
+  }, [subTab, user, refreshPaymentChannels, refreshDepositsHistory]);
 
   const loadWalletData = useCallback(async () => {
     if (!user) return;
@@ -185,6 +237,7 @@ export function WalletFinanceViews({
         setSelectedChannelCode(chRes.channels[0].code);
       }
       setDepositHistory(depRes.items || []);
+      evaluateRejectedDepositAlerts(depRes.items || []);
       setBankList(bankRes.items || []);
       if (bankRes.items?.length && !selectedBankId) {
         setSelectedBankId(bankRes.items[0].id);
@@ -1006,43 +1059,75 @@ export function WalletFinanceViews({
               <ArrowDownLeft className="w-4 h-4 text-emerald-600" />
             </div>
             <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
+              {rejectedDepositAlert && (
+                <div className="m-3 rounded-2xl bg-red-50 border border-red-200 p-3.5 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-red-700">
+                      Deposit Rejected ({rejectedDepositAlert.orderRef})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRejectedDepositAlert(null)}
+                      className="text-red-500 hover:text-red-700 font-bold"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="text-red-800 font-medium">
+                    Rejection Reason: {rejectedDepositAlert.rejectionReason || rejectedDepositAlert.reviewNote}
+                  </div>
+                </div>
+              )}
               {depositHistory.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-400">
                   {t(language, 'deposit_no_history')}
                 </div>
               ) : (
                 depositHistory.map((dep) => (
-                  <div key={dep.orderRef} className="p-4 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-mono-num font-bold text-slate-900" dir="ltr">
-                        {dep.orderRef}
+                  <div key={dep.orderRef} className="p-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono-num font-bold text-slate-900" dir="ltr">
+                          {dep.orderRef}
+                        </div>
+                        <div className="text-slate-500 mt-0.5">
+                          {dep.channelLabel}{' '}
+                          {dep.utrReference
+                            ? `· ${dep.utrReference}`
+                            : `· ${t(language, 'deposit_awaiting_ref')}`}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Submitted: {formatLocaleDateTime(dep.createdAt, language)}
+                        </div>
+                        {dep.status === 'rejected' && dep.rejectedAt && (
+                          <div className="text-[11px] text-red-500 mt-0.5">
+                            Rejected: {formatLocaleDateTime(dep.rejectedAt, language)}
+                          </div>
+                        )}
                       </div>
-                      <div className="text-slate-500 mt-0.5">
-                        {dep.channelLabel}{' '}
-                        {dep.utrReference
-                          ? `· ${dep.utrReference}`
-                          : `· ${t(language, 'deposit_awaiting_ref')}`}
-                      </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {formatLocaleDateTime(dep.createdAt, language)}
+                      <div className="text-end shrink-0">
+                        <div className="font-mono-num font-bold text-sm text-slate-900">
+                          {formatCurrency(dep.amount, currency, language)}
+                        </div>
+                        <div
+                          className={`text-[11px] font-bold uppercase ${
+                            dep.status === 'completed'
+                              ? 'text-emerald-600'
+                              : dep.status === 'rejected' || dep.status === 'expired'
+                                ? 'text-red-500'
+                                : 'text-amber-600'
+                          }`}
+                        >
+                          Status: {translateStatus(language, dep.status)}
+                        </div>
                       </div>
                     </div>
-                    <div className="text-end shrink-0">
-                      <div className="font-mono-num font-bold text-sm text-slate-900">
-                        {formatCurrency(dep.amount, currency, language)}
+                    {dep.status === 'rejected' && (dep.rejectionReason || dep.reviewNote) && (
+                      <div className="rounded-xl bg-red-50 border border-red-200/80 px-3 py-2 text-[11px] text-red-800">
+                        <span className="font-bold block text-red-700">Rejection Reason:</span>
+                        <span>{dep.rejectionReason || dep.reviewNote}</span>
                       </div>
-                      <div
-                        className={`text-[11px] font-bold uppercase ${
-                          dep.status === 'completed'
-                            ? 'text-emerald-600'
-                            : dep.status === 'rejected' || dep.status === 'expired'
-                              ? 'text-red-500'
-                              : 'text-amber-600'
-                        }`}
-                      >
-                        {translateStatus(language, dep.status)}
-                      </div>
-                    </div>
+                    )}
                   </div>
                 ))
               )}
