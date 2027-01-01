@@ -48,9 +48,31 @@ function colorBadgeClass(color: string): string {
 }
 
 function numberBallClass(num: number): string {
-  if (num === 0) return 'bg-gradient-to-br from-rose-500 to-violet-600 text-white';
-  if (num === 5) return 'bg-gradient-to-br from-emerald-500 to-violet-600 text-white';
+  if (num === 0) return 'bg-gradient-to-br from-violet-600 to-rose-500 text-white';
+  if (num === 5) return 'bg-gradient-to-br from-violet-600 to-emerald-500 text-white';
   return num % 2 === 1 ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white';
+}
+
+function resolveOfficialColorSummary(
+  winningNumber: number,
+  winningColors: string[],
+  localizeToken: (token: string) => string
+): { primaryColor: string; splitColor: string | null } {
+  if (winningNumber === 0) {
+    return { primaryColor: 'violet', splitColor: 'red' };
+  }
+  if (winningNumber === 5) {
+    return { primaryColor: 'violet', splitColor: 'green' };
+  }
+  if (winningNumber % 2 === 1) {
+    return { primaryColor: 'green', splitColor: null };
+  }
+  if (winningNumber % 2 === 0) {
+    return { primaryColor: 'red', splitColor: null };
+  }
+  const fallback = (winningColors[0] || 'green').toLowerCase();
+  void localizeToken;
+  return { primaryColor: fallback, splitColor: null };
 }
 
 function formatSelectionPill(
@@ -113,6 +135,12 @@ export function BetResultPopupModal({
     : formatCurrency(0, currency, language);
   const formattedActualLoss = `-${formatCurrency(Math.abs(data.netWinLoss), currency, language)}`;
 
+  const { primaryColor, splitColor } = resolveOfficialColorSummary(
+    data.winningNumber,
+    data.winningColors,
+    localizeToken
+  );
+
   // Deduplicated player color/selection pills
   const uniqueSelections = Array.from(
     new Map(
@@ -129,7 +157,7 @@ export function BetResultPopupModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[355px] flex flex-col items-center animate-in fade-in zoom-in-95 duration-200"
+        className="w-full max-w-[360px] flex flex-col items-center animate-in fade-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Emblem + Ribbon Header */}
@@ -166,17 +194,19 @@ export function BetResultPopupModal({
             </div>
           </div>
 
-          {/* Winning Game Result Row */}
+          {/* Official Result Header Pills */}
           <div className="flex items-center justify-center gap-1.5 flex-wrap mb-3 text-xs">
-            <span className="text-white/90 font-semibold mr-1">Result:</span>
-            {data.winningColors.map((color) => (
-              <span
-                key={color}
-                className={`px-2 py-0.5 rounded-md font-bold text-[11px] shadow-xs ${colorBadgeClass(color)}`}
-              >
-                {localizeToken(color)}
+            <span className="text-white/90 font-semibold mr-1">Official Result:</span>
+            <span
+              className={`px-2 py-0.5 rounded-md font-bold text-[11px] shadow-xs ${colorBadgeClass(primaryColor)}`}
+            >
+              {localizeToken(primaryColor)}
+            </span>
+            {splitColor && (
+              <span className="px-2 py-0.5 rounded-md font-bold text-[11px] bg-white/20 text-white shadow-xs">
+                {localizeToken(splitColor)} Split
               </span>
-            ))}
+            )}
             <span
               className={`w-6 h-6 rounded-full inline-flex items-center justify-center font-extrabold text-xs shadow-xs ${numberBallClass(
                 data.winningNumber
@@ -193,7 +223,7 @@ export function BetResultPopupModal({
           <div className="h-2.5 mx-1 rounded-full bg-black/25 shadow-inner" />
 
           {/* White Ticket Slip */}
-          <div className="-mt-1.5 mx-2 bg-white rounded-b-2xl rounded-t-sm px-4 py-3.5 text-slate-800 shadow-lg text-center">
+          <div className="-mt-1.5 mx-2 bg-white rounded-b-2xl rounded-t-sm px-4 py-3.5 text-slate-800 shadow-lg text-center max-h-[55dvh] overflow-y-auto">
             <div
               className={`text-[11px] font-bold uppercase tracking-wider ${
                 isWin ? 'text-emerald-600' : 'text-rose-600'
@@ -210,7 +240,24 @@ export function BetResultPopupModal({
               {isWin ? formattedTotalReturn : formattedActualLoss}
             </div>
 
-            <div className="mt-3 pt-2.5 border-t border-dashed border-slate-200 space-y-1.5 text-xs text-slate-600">
+            {/* PLAYER BET SECTION */}
+            <div className="mt-3 pt-2.5 border-t border-dashed border-slate-200 space-y-1.5 text-xs text-slate-600 text-left">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Player Bet
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-500">Color Bet</span>
+                <div className="flex items-center gap-1 flex-wrap justify-end">
+                  {uniqueSelections.map((sel, idx) => (
+                    <span
+                      key={`${sel.label}-${idx}`}
+                      className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${sel.badgeClass}`}
+                    >
+                      {sel.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
               <div className="flex items-center justify-between">
                 <span className="font-medium text-slate-500">Original Bet</span>
                 <span className="font-bold font-mono-num text-slate-800" dir="ltr">
@@ -260,19 +307,27 @@ export function BetResultPopupModal({
                 </div>
               )}
 
-              <div className="pt-1.5 mt-1 border-t border-slate-100 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-slate-500">Color Bet</span>
-                  <div className="flex items-center gap-1 flex-wrap justify-end">
-                    {uniqueSelections.map((sel, idx) => (
-                      <span
-                        key={`${sel.label}-${idx}`}
-                        className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${sel.badgeClass}`}
-                      >
-                        {sel.label}
-                      </span>
-                    ))}
-                  </div>
+              {/* OFFICIAL RESULT SECTION */}
+              <div className="pt-2 mt-1.5 border-t border-slate-100 space-y-1.5">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                  Official Result
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-500">Winning Number</span>
+                  <span className="font-extrabold font-mono-num text-slate-900" dir="ltr">
+                    {data.winningNumber}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-500">Winning Color</span>
+                  <span className="font-bold text-slate-800">
+                    {localizeToken(primaryColor)}
+                    {splitColor ? ` (${localizeToken(splitColor)} Split)` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-500">Big / Small</span>
+                  <span className="font-bold text-slate-800">{localizeToken(data.winningSize)}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="font-medium text-slate-500">Game</span>

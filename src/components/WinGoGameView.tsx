@@ -207,22 +207,22 @@ export function WinGoGameView({
       if (reqSeq !== stateReqSeqRef.current || activeModeRef.current !== targetMode) {
         return;
       }
+      const prevPeriod = lastPeriodRef.current;
+      const nextPeriod = data.currentRound.periodId;
+      lastPeriodRef.current = nextPeriod;
+
       setClockAnchor(createClockAnchor(data.serverTimeMs, t0, t1));
       setPerfTickMs(t1);
-      setState((prev) => {
-        if (
-          prev &&
-          prev.mode === targetMode &&
-          prev.currentRound.periodId !== data.currentRound.periodId &&
-          data.recentResults[0]
-        ) {
-          setRevealResult(data.recentResults[0]);
-          setTimeout(() => setRevealResult(null), 5000);
-          refreshAccount();
+      setState(data);
+
+      if (prevPeriod && prevPeriod !== nextPeriod) {
+        const matchedResult = (data.recentResults || []).find((r) => r.periodId === prevPeriod);
+        if (matchedResult) {
+          setRevealResult(matchedResult);
+          window.setTimeout(() => setRevealResult(null), 5000);
         }
-        return data;
-      });
-      lastPeriodRef.current = data.currentRound.periodId;
+        refreshAccount();
+      }
     } catch (err) {
       console.error('Failed to poll WinGo round:', err);
     }
