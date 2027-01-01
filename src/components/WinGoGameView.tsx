@@ -397,11 +397,11 @@ export function WinGoGameView({
 
   useEffect(() => {
     loadHistory();
-  }, [loadHistory, state?.currentRound.periodId]);
+  }, [loadHistory, state?.currentRound.periodId, state?.recentResults?.[0]?.periodId]);
 
   useEffect(() => {
     loadMyBets();
-  }, [loadMyBets, state?.currentRound.periodId]);
+  }, [loadMyBets, state?.currentRound.periodId, state?.recentResults?.[0]?.periodId]);
 
   // Monotonic 200ms client ticker anchored strictly to latency-compensated server clock
   useEffect(() => {
@@ -847,8 +847,13 @@ export function WinGoGameView({
                   </div>
                   <div className="text-sm font-bold mt-0.5">
                     {t(language, 'game_number_prefix')} {revealResult.winningNumber} ·{' '}
-                    {revealResult.winningColors.map((c) => localizeToken(c)).join(' + ')} ·{' '}
-                    {localizeToken(revealResult.winningSize)}
+                    {revealResult.winningNumber === 0
+                      ? `${localizeToken('violet')} (${localizeToken('red')} Split)`
+                      : revealResult.winningNumber === 5
+                        ? `${localizeToken('violet')} (${localizeToken('green')} Split)`
+                        : revealResult.winningColors.map((c) => localizeToken(c)).join(' + ')}{' '}
+                    · {localizeToken(revealResult.winningSize)} ·{' '}
+                    {revealResult.winningNumber % 2 === 1 ? 'Odd' : 'Even'}
                   </div>
                 </div>
               </div>
